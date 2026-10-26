@@ -23,7 +23,8 @@
       "required_when": {
         "input": "check_csc_features"
       },
-      "group": "Templates"
+      "group": "Templates",
+      "visible": false
     },
     "reference.system_template": {
       "type": "string",
@@ -44,7 +45,8 @@
       "required_when": {
         "input": "check_csc_features"
       },
-      "group": "Templates"
+      "group": "Templates",
+      "visible": false
     },
     "model": {
       "type": "string",
@@ -72,7 +74,7 @@
       "label": "Chipset (optional)",
       "default": "",
       "pattern": "[A-Za-z0-9_.-]+",
-      "visible": true,
+      "visible": false,
       "group": "Project"
     },
     "ap": {
@@ -109,13 +111,15 @@
       "type": "boolean",
       "label": "JDM",
       "default": false,
-      "group": "Project"
+      "group": "Project",
+      "visible": false
     },
     "check_csc_features": {
       "type": "boolean",
       "label": "Check CSC features",
       "default": false,
-      "group": "Templates"
+      "group": "Templates",
+      "visible": false
     },
     "products": {
       "type": "list",

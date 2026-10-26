@@ -34,7 +34,8 @@
       "type": "string",
       "label": "WLAN / Bluetooth chip (optional; infer from reference)",
       "default": "",
-      "pattern": "[A-Za-z0-9_.-]+"
+      "pattern": "[A-Za-z0-9_.-]+",
+      "visible": false
     },
     "current_log_path": {
       "type": "path",
@@ -45,13 +46,15 @@
       "type": "string",
       "label": "AP / target board (optional; infer from reference)",
       "default": "",
-      "pattern": "[A-Za-z0-9_.-]+"
+      "pattern": "[A-Za-z0-9_.-]+",
+      "visible": false
     },
     "current_board_platform": {
       "type": "string",
       "label": "Current target board override (optional)",
       "default": "",
-      "pattern": "[A-Za-z0-9_.-]+"
+      "pattern": "[A-Za-z0-9_.-]+",
+      "visible": false
     }
   },
   "sources": {

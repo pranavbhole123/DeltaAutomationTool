@@ -43,25 +43,33 @@ class DynamicFormTests(unittest.TestCase):
             str(self.app.changelist_entry).startswith(str(self.app.templates))
         )
         self.assertEqual("Check checklist differences", self.app.compare_button["text"])
-        self.assertEqual(2, int(self.app.overrides["height"]))
         for removed in (
             "preview_box",
             "comparison_box",
             "detail_box",
             "log_box",
             "demo",
+            "overrides",
         ):
             self.assertFalse(hasattr(self.app, removed))
-        self.assertIn("check_csc_features", self.app.values)
+        self.assertIn("current_log_path", self.app.values)
+        self.assertNotIn("check_csc_features", self.app.values)
+        self.assertNotIn("chipset", self.app.values)
+        self.assertNotIn("jdm", self.app.values)
         self.assertNotIn("ap", self.app.values)
         self.select("qcom-qca.json")
         self.assertEqual("qcom-qca", self.app.catalog["id"])
-        self.assertIn("ant_support", self.app.values)
+        self.assertIn("current_log_path", self.app.values)
+        for key in ("radio_chip", "board_platform", "current_board_platform", "ant_support", "jdm", "slsi_ap", "hearing_aid"):
+            self.assertNotIn(key, self.app.values)
         self.assertNotIn("current.system_template", self.app.values)
         self.assertNotIn("check_csc_features", self.app.values)
         self.select("qcom-wcn.json")
         self.assertIn("current.system_template", self.app.values)
         self.assertNotIn("ant_support", self.app.values)
+        self.assertIn("current_log_path", self.app.values)
+        for key in ("radio_chip", "board_platform", "current_board_platform"):
+            self.assertNotIn(key, self.app.values)
 
     def test_picker_excludes_comparison_configs_and_schemas(self):
         for reload in (False, True):
@@ -288,6 +296,8 @@ class DynamicFormTests(unittest.TestCase):
             "products": ["m34xnsxx", "m34xjxx"],
             "model": "m34x",
             "jdm": True,
+            "chipset": "s5e8825",
+            "paths": {"current.vendor.manifest": "//example/vendor/manifest.xml"},
             "perforce": {"port": "p", "user": "u", "client": "c"},
             "comparison": {"changelists": ["100"]},
         }
@@ -296,8 +306,11 @@ class DynamicFormTests(unittest.TestCase):
         self.assertEqual("erd8825", saved["ap"])
         self.assertEqual(config["products"], saved["products"])
         self.assertIs(True, saved["jdm"])
+        self.assertEqual(config["chipset"], saved["chipset"])
+        self.assertEqual(config["paths"], saved["paths"])
         self.assertEqual("100", self.app.changelist.get())
         self.app.select_rules()
+        self.assertEqual(config["paths"], self.app.get_config(checked=False)["paths"])
         self.assertEqual(
             config["comparison"], self.app.get_config(checked=False)["comparison"]
         )

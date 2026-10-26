@@ -40,7 +40,7 @@ The GUI contains only Inputs and Review & approve. Empty-file previews, detailed
 
 Changing inputs or the loaded settings invalidates approval. Changes to either the rules or comparison configuration on disk require reloading the pack. An invalid selected pack reports an error; it does not silently run the SLSI pack instead.
 
-The SLSI pack keeps the optional current build log, JDM and CSC controls. Log identifiers supplement **current** routing only; reference routing remains independent. CSC checks are off by default. Firmware checks verify the configured family/path exists in the mapped depot; they do not read or hash firmware binaries. Content hashes used for reviewed edit integrity and binary-copy comparison are separate from firmware presence checks.
+The bundled packs show required project inputs and the optional current build log. Advanced settings such as chipset/board overrides, JDM, CSC and eligibility options, and exact depot paths remain available through saved input JSON; loading and saving inputs preserves them. Log identifiers supplement **current** routing only; reference routing remains independent. CSC checks are off by default. Firmware checks verify the configured family/path exists in the mapped depot; they do not read or hash firmware binaries. Content hashes used for reviewed edit integrity and binary-copy comparison are separate from firmware presence checks.
 
 ## Command line
 

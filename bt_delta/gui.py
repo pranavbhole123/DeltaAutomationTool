@@ -177,16 +177,6 @@ class App(ttk.Frame):
         self.input_form = ttk.LabelFrame(form, text="Project", padding=10)
         self.input_form.pack(fill="x", pady=(0, 10))
         self.input_form.columnconfigure(1, weight=1)
-        overrides_frame = ttk.Frame(form)
-        overrides_frame.pack(fill="x", pady=(0, 6))
-        ttk.Label(overrides_frame, text="Exact depot paths (optional JSON)").pack(
-            anchor="w", pady=(0, 4)
-        )
-        self.overrides = scrolledtext.ScrolledText(
-            overrides_frame, height=2, font=("Consolas", 10), wrap="none"
-        )
-        self.overrides.pack(fill="x")
-        self.overrides.bind("<<Modified>>", self.modified)
 
         review_panes = ttk.Panedwindow(self.review, orient="horizontal")
         review_panes.pack(fill="both", expand=True)
@@ -262,11 +252,6 @@ class App(ttk.Frame):
         ttk.Entry(parent, textvariable=variable, width=width).grid(
             row=row, column=1, sticky="ew", pady=4
         )
-
-    def modified(self, _event):
-        if self.overrides.edit_modified():
-            self.invalidate()
-            self.overrides.edit_modified(False)
 
     def invalidate(self):
         self.approved.set(False)
@@ -400,8 +385,6 @@ class App(ttk.Frame):
             )
             variable.set(", ".join(value) if isinstance(value, list) else value)
         self.invalidate()
-        self.overrides.delete("1.0", "end")
-        self.overrides.insert("1.0", json.dumps(config.get("paths", {}), indent=2))
 
     def get_config(self, *, checked=True):
         result = copy.deepcopy(getattr(self, "extra_config", {}))
@@ -413,7 +396,8 @@ class App(ttk.Frame):
             if self.catalog["inputs"].get(key, {}).get("type") == "list":
                 value = [v for v in value.replace(",", " ").split() if v]
             set_value(result, key, value)
-        result["paths"] = json.loads(self.overrides.get("1.0", "end").strip() or "{}")
+        # Advanced overrides stay in loaded inputs without an extra GUI editor.
+        result.setdefault("paths", {})
         comparison = result.get("comparison", {}).copy()
         numbers = self.changelist.get().strip()
         if numbers:

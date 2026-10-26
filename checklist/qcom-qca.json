@@ -24,7 +24,8 @@
       "type": "string",
       "label": "WLAN / Bluetooth chip (optional; infer from reference)",
       "default": "",
-      "pattern": "[A-Za-z0-9_.-]+"
+      "pattern": "[A-Za-z0-9_.-]+",
+      "visible": false
     },
     "current_log_path": {
       "type": "path",
@@ -35,13 +36,15 @@
       "type": "string",
       "label": "AP / target board (optional; infer from reference)",
       "default": "",
-      "pattern": "[A-Za-z0-9_.-]+"
+      "pattern": "[A-Za-z0-9_.-]+",
+      "visible": false
     },
     "current_board_platform": {
       "type": "string",
       "label": "Current target board override (optional)",
       "default": "",
-      "pattern": "[A-Za-z0-9_.-]+"
+      "pattern": "[A-Za-z0-9_.-]+",
+      "visible": false
     },
     "ant_support": {
       "type": "choice",
@@ -52,12 +55,14 @@
         "disabled"
       ],
       "default": "infer",
-      "help": "Infer uses reference BOARD_ANT_WIRELESS_DEVICE support. Unresolved eligibility requires review."
+      "help": "Infer uses reference BOARD_ANT_WIRELESS_DEVICE support. Unresolved eligibility requires review.",
+      "visible": false
     },
     "jdm": {
       "type": "boolean",
       "label": "JDM",
-      "default": false
+      "default": false,
+      "visible": false
     },
     "slsi_ap": {
       "type": "choice",
@@ -67,7 +72,8 @@
         "yes",
         "no"
       ],
-      "default": "unknown"
+      "default": "unknown",
+      "visible": false
     },
     "hearing_aid": {
       "type": "choice",
@@ -77,7 +83,8 @@
         "enabled",
         "disabled"
       ],
-      "default": "infer"
+      "default": "infer",
+      "visible": false
     }
   },
   "sources": {
