@@ -1,5 +1,7 @@
 # Plan and apply workflow
 
+[Qualcomm WCN illustrated low-level design](qcom-wcn-lld/README.md) follows a real package rule from JSON to a pending changelist.
+
 ![GUI plan and apply workflow](architecture.svg)
 
 | Module under `bt_delta/` | Responsibility |
