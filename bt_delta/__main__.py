@@ -1,3 +1,3 @@
-from .cli import main
+from .gui import launch
 
-raise SystemExit(main())
+launch()

@@ -104,7 +104,7 @@ def execute(p4, plan, approval, *, acknowledge_reviews=False, acknowledge_blocke
     """
     verify_seal(plan)
     if plan.get("schema_version") != 1 or plan.get("mode") != "live":
-        raise ApprovalError("Only a supported live plan can be applied; demo plans cannot be applied")
+        raise ApprovalError("Only a supported live plan can be applied")
     if approval != plan["digest"]:
         raise ApprovalError("Approval must be the complete SHA-256 of the plan you reviewed")
     blocked = [{k: check[k] for k in ("rule", "title", "source", "message", "paths")}

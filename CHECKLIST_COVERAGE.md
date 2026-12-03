@@ -6,7 +6,7 @@ Source: `159551_BT Delta Checklist.xlsx`. The checked-in JSON packs are the exec
 
 | Worksheet | Rule(s) | Behavior |
 | --- | --- | --- |
-| B4 | `system.header` | Copy reference header if current is absent; exclude it from CL comparison |
+| B4 | `system.header` | Copy reference header if current is absent |
 | B6:C6 | `system.board` | Select reference Bluetooth/WLAN assignments and include |
 | B8 | `system.packages` | Select Bluetooth list members, retaining conditional guards |
 | B10:C10, C10 | `system.features`, `csc.features` | Reference product flags; optional JSON-tree missing-key merge |
@@ -23,7 +23,7 @@ Source: `159551_BT Delta Checklist.xlsx`. The checked-in JSON packs are the exec
 | B36 | `device.validation` | Manual device checks |
 | B13, B24, B28, C10 | `sheet.review` | Retain worksheet caveats requiring human interpretation |
 
-SLSI routing includes numbered EXYNOS anchors and separate current/reference identifiers. Its firmware lookup, AP candidates, optional current-log extraction and HCF selection live in the rules JSON; comparison policies and exclusions live in `slsi.comparison.json`. QCOM packs likewise link to their own `*.comparison.json` companions. Synthetic pre-refactor normal/blank output bytes are regression-tested using `tests/fixtures/slsi-v1-output.json`.
+SLSI routing includes numbered EXYNOS anchors and separate current/reference identifiers. Its firmware lookup, AP candidates and HCF selection are defined in the pack.
 
 ## QCOM-WCN — `checklist/qcom-wcn.json`
 
@@ -41,14 +41,14 @@ SLSI routing includes numbered EXYNOS anchors and separate current/reference ide
 | B24 | `floating.features` | Manual FloatingFeature review; no unspecified values invented |
 | B32, B38 | `device.validation` | Manual build/device checks |
 
-WCN filename mappings are declared for wcn6750, wcn6755, wcn6850, wcn6856, wcn7851 and wcn3990. Platform/model routing and optional current-log identifiers are separate from reference routing. Ambiguous header spellings or platform paths require an explicit selection.
+WCN filename mappings are declared for wcn6750, wcn6755, wcn6850, wcn6856, wcn7851 and wcn3990. Platform/model routing and current identifiers are separate from reference routing. Ambiguous header spellings or platform paths require an explicit selection.
 
 ## QCOM-QCA — `checklist/qcom-qca.json`
 
 | Worksheet | Rule(s) | Behavior |
 | --- | --- | --- |
 | B3:B4 | `vendor.board` | Select reference board settings |
-| B5, B9 | `vendor.ant_board`, `vendor.ant_packages` | ANT selection with explicit/inferred eligibility; unknown eligibility reviews |
+| B5, B9 | `vendor.ant_board`, `vendor.ant_packages` | ANT selection with inferred eligibility; unknown eligibility reviews |
 | B6 | `vendor.offload_board` | Remove selected offload assignments/evaluation/matrix list members inside the declared guard |
 | B8 | `vendor.packages` | Select reference Bluetooth packages |
 | B10 | `vendor.offload_packages` | Remove the two declared offload packages |
@@ -69,4 +69,4 @@ QCA6174 maps to `btfw32.tlv`; QCA9377 maps to `rampatch_tlv_tf_1.1.tlv`. Firmwar
 
 ## Verification scope
 
-Automated tests use synthetic Perforce Views, source files, revisions and workspace state. They exercise all packs, an unrelated camera pack, repeat-run idempotence, precise removals, latest-file comparison and generic input forms. They do not certify the proprietary source trees, live Android builds, firmware compatibility or phone behavior. Manual rows remain visible in detailed reports so unavailable evidence is not counted as PASS.
+Automated tests use synthetic Perforce Views, source files, revisions and workspace state. They exercise all packs, an unrelated camera pack, repeat-run idempotence, precise removals, selective application and generic input forms. They do not certify the proprietary source trees, live Android builds, firmware compatibility or phone behavior. Manual rows remain visible in detailed reports so unavailable evidence is not counted as PASS.

@@ -143,7 +143,7 @@ class Values:
             text = self.eval({"file_text": data["file"]})
             if text is None:
                 return None
-            from .transforms import _make_statements, _ASSIGNMENT
+            from ..content.transforms import _make_statements, _ASSIGNMENT
 
             found = []
             for _, _, statement, depth in _make_statements(text):

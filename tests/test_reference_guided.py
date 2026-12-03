@@ -4,11 +4,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from bt_delta.blank import BlankPlanner
-from bt_delta.demo import fixture
+from fake_perforce import fixture
 from bt_delta.perforce import PerforceError
 from bt_delta.planner import Planner
-from bt_delta.reference import copy_make_settings
+from bt_delta.content.reference import copy_make_settings
 
 
 class ReferenceGuidedTests(unittest.TestCase):
@@ -34,28 +33,25 @@ class ReferenceGuidedTests(unittest.TestCase):
     def test_missing_board_include_and_keys_are_optional_in_both_previews(self):
         src = self.path('reference', 'BoardConfigCommon.mk', True)
         self.put(src, 'BOARD_HAVE_BLUETOOTH = false\n')
-        for builder in (Planner, BlankPlanner):
-            plan = builder(self.p4, self.config).build()
-            self.assertFalse(any(item['status'] == 'blocked' for item in self.checks(plan, 'vendor.board')))
-            preview = next(item for item in plan['previews'] if item['rule'] == 'vendor.board')
-            self.assertEqual(preview['content'], 'BOARD_HAVE_BLUETOOTH = false\n')
+        plan = Planner(self.p4, self.config).build()
+        self.assertFalse(any(item['status'] == 'blocked' for item in self.checks(plan, 'vendor.board')))
+        preview = next(item for item in plan['previews'] if item['rule'] == 'vendor.board')
+        self.assertEqual(preview['content'], 'BOARD_HAVE_BLUETOOTH = false\n')
         self.assertTrue(any('skipped optional setting: include:BluetoothBoardConfigCommon.mk' in message for message in self.messages))
 
     def test_missing_reference_system_board_does_not_block_other_rules_with_explicit_chipset(self):
         del self.p4.data[self.path('reference', '/BoardConfigCommon.mk')]
-        for builder in (Planner, BlankPlanner):
-            plan = builder(self.p4, self.config).build()
-            self.assertEqual(self.checks(plan, 'system.board')[0]['status'], 'skipped')
-            self.assertTrue(any(item['rule'] == 'vendor.board' for item in plan['previews']))
-            self.assertFalse(any(item['rule'] == 'setup' and item['status'] == 'blocked' for item in plan['checks']))
+        plan = Planner(self.p4, self.config).build()
+        self.assertEqual(self.checks(plan, 'system.board')[0]['status'], 'skipped')
+        self.assertTrue(any(item['rule'] == 'vendor.board' for item in plan['previews']))
+        self.assertFalse(any(item['rule'] == 'setup' and item['status'] == 'blocked' for item in plan['checks']))
 
     def test_missing_optional_wlan_declarations_use_explicit_chipset_without_inserting_defaults(self):
         self.put(self.path('reference', '/BoardConfigCommon.mk'), 'BOARD_HAVE_BLUETOOTH := false\n')
-        for builder in (Planner, BlankPlanner):
-            plan = builder(self.p4, self.config).build()
-            self.assertFalse(any(item['status'] == 'blocked' for item in plan['checks']))
-            preview = next(item for item in plan['previews'] if item['rule'] == 'system.board')
-            self.assertEqual(preview['content'], 'BOARD_HAVE_BLUETOOTH := false\n')
+        plan = Planner(self.p4, self.config).build()
+        self.assertFalse(any(item['status'] == 'blocked' for item in plan['checks']))
+        preview = next(item for item in plan['previews'] if item['rule'] == 'system.board')
+        self.assertEqual(preview['content'], 'BOARD_HAVE_BLUETOOTH := false\n')
 
     def test_missing_source_setting_preserves_even_conditional_current_only_values(self):
         current = 'ifdef KEEP\nBT := true\nendif\ninclude old/BluetoothBoardConfigCommon.mk\n'
@@ -86,12 +82,11 @@ class ReferenceGuidedTests(unittest.TestCase):
         for role in ('current', 'reference'):
             old = self.path(role, '/init.m36x.rc', True)
             self.p4.data[old.replace('/init.m36x.rc', '/init.model.rc')] = self.p4.data.pop(old)
-        for builder in (Planner, BlankPlanner):
-            plan = builder(self.p4, self.config).build()
-            preview = next(item for item in plan['previews'] if item['rule'] == 'vendor.init')
-            self.assertTrue(preview['target_path'].endswith('/init.model.rc'))
-            self.assertTrue(preview['reference_path'].endswith('/init.model.rc'))
-            self.assertIn('bluetooth_address', preview['content'])
+        plan = Planner(self.p4, self.config).build()
+        preview = next(item for item in plan['previews'] if item['rule'] == 'vendor.init')
+        self.assertTrue(preview['target_path'].endswith('/init.model.rc'))
+        self.assertTrue(preview['reference_path'].endswith('/init.model.rc'))
+        self.assertIn('bluetooth_address', preview['content'])
         self.assertTrue(any('init.m36x.rc; 0 live' in message or '0 live file(s)' in message and 'init.m36x.rc' in message for message in self.messages))
         self.assertTrue(any('Discovery matched reference.vendor.model_init' in message and 'init.model.rc' in message for message in self.messages))
 
@@ -110,13 +105,12 @@ class ReferenceGuidedTests(unittest.TestCase):
             path = self.path('reference', suffix)
             removed.append(path)
             del self.p4.data[path]
-        for builder in (Planner, BlankPlanner):
-            plan = builder(self.p4, self.config).build()
-            for rule, path in zip(('vendor.hals', 'vendor.hcf'), removed):
-                check = self.checks(plan, rule)[0]
-                self.assertEqual(check['status'], 'skipped')
-                self.assertIn(path, check['message'])
-                self.assertIn('Exact path(s) searched', check['message'])
+        plan = Planner(self.p4, self.config).build()
+        for rule, path in zip(('vendor.hals', 'vendor.hcf'), removed):
+            check = self.checks(plan, rule)[0]
+            self.assertEqual(check['status'], 'skipped')
+            self.assertIn(path, check['message'])
+            self.assertIn('Exact path(s) searched', check['message'])
 
     def test_missing_current_manifest_is_a_review_with_path_and_reference_evidence(self):
         path = self.path('current', '/manifest.xml')
@@ -171,25 +165,23 @@ class ReferenceGuidedTests(unittest.TestCase):
         self.p4.data[directory + '/README.txt'] = (1, b'no hcf here', 'text')
         current = self.path('current', '/bluetooth.mk')
         self.put(current, '# no filter in current\n')
-        for builder in (Planner, BlankPlanner):
-            plan = builder(self.p4, self.config).build()
-            check = self.checks(plan, 'vendor.hcf')[0]
-            self.assertEqual(check['status'], 'skipped')
-            self.assertIn(directory.rsplit('/', 1)[0] + '/...', check['message'])
-            self.assertIn('README.txt', check['message'])
-            self.assertNotIn(current, {item['path'] for item in plan['changes']})
+        plan = Planner(self.p4, self.config).build()
+        check = self.checks(plan, 'vendor.hcf')[0]
+        self.assertEqual(check['status'], 'skipped')
+        self.assertIn(directory.rsplit('/', 1)[0] + '/...', check['message'])
+        self.assertIn('README.txt', check['message'])
+        self.assertNotIn(current, {item['path'] for item in plan['changes']})
 
     def test_absent_reference_make_actions_are_not_created_from_checklist(self):
         src = self.path('reference', '/device_common.mk', True)
         self.put(src, 'PRODUCT_PACKAGES += FutureBluetoothService\nSLSI_WLBT_UNIFIED_FIRMWARE ?= reference_family\n')
-        for builder in (Planner, BlankPlanner):
-            plan = builder(self.p4, self.config).build()
-            preview = next(item for item in plan['previews'] if item['rule'] == 'vendor.packages')
-            self.assertIn('FutureBluetoothService', preview['content'])
-            self.assertIn('SLSI_WLBT_UNIFIED_FIRMWARE ?= reference_family', preview['content'])
-            self.assertNotIn('libbt-vendor', preview['content'])
-            self.assertNotIn('include ', preview['content'])
-            self.assertNotIn('quartz_s621p', preview['content'])
+        plan = Planner(self.p4, self.config).build()
+        preview = next(item for item in plan['previews'] if item['rule'] == 'vendor.packages')
+        self.assertIn('FutureBluetoothService', preview['content'])
+        self.assertIn('SLSI_WLBT_UNIFIED_FIRMWARE ?= reference_family', preview['content'])
+        self.assertNotIn('libbt-vendor', preview['content'])
+        self.assertNotIn('include ', preview['content'])
+        self.assertNotIn('quartz_s621p', preview['content'])
         self.put(src, '# no Bluetooth content\n')
         plan = Planner(self.p4, self.config).build()
         self.assertEqual(self.checks(plan, 'vendor.packages')[0]['status'], 'skipped')
@@ -198,12 +190,11 @@ class ReferenceGuidedTests(unittest.TestCase):
     def test_reference_init_permissions_win_and_missing_examples_are_not_inserted(self):
         src = self.path('reference', '/init.m36x.rc', True)
         self.put(src, 'on init\n    chmod 0640 /dev/btpower\n')
-        for builder in (Planner, BlankPlanner):
-            plan = builder(self.p4, self.config).build()
-            preview = next(item for item in plan['previews'] if item['rule'] == 'vendor.init')
-            self.assertIn('chmod 0640 /dev/btpower', preview['content'])
-            self.assertNotIn('bluetooth_address', preview['content'])
-            self.assertNotIn('on post-fs-data', preview['content'])
+        plan = Planner(self.p4, self.config).build()
+        preview = next(item for item in plan['previews'] if item['rule'] == 'vendor.init')
+        self.assertIn('chmod 0640 /dev/btpower', preview['content'])
+        self.assertNotIn('bluetooth_address', preview['content'])
+        self.assertNotIn('on post-fs-data', preview['content'])
 
     def test_server_read_errors_are_not_hidden_as_missing_optional_files(self):
         original = self.p4.files
@@ -226,7 +217,7 @@ class ReferenceGuidedTests(unittest.TestCase):
         self.assertIn('START normal plan: rules=slsi', log)
         self.assertIn('Resolved reference.model=m36x', log)
         self.assertIn('reference.vendor template=DEMO_VENDOR_REFERENCE', log)
-        self.assertIn('Content cache reused: ' + reference + '#1', log)
+        self.assertIn('Content cache reused: ' + self.path('reference', '/BoardConfigCommon.mk', False) + '#1', log)
         self.assertIn('vendor.board: reference source=' + reference, log)
         self.assertIn('END normal plan', log)
         self.assertTrue(plan['checks'])

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 from .perforce import MappingError, parse_view, translate_path, validate_depot_path
-from .spec import load_spec, get_value
-from .expressions import Values, Unresolved
+from .rules.spec import load_spec, get_value
+from .rules.expressions import Values, Unresolved
 from .diagnostics import emit
 
 
@@ -94,8 +94,6 @@ class Resolver:
             else None
         )
 
-    def override(self, role, scope, target):
-        return self.config.get("paths", {}).get(f"{role}.{scope}.{target}")
 
     def candidates(self, file_id):
         file = self.spec["files"][file_id]
@@ -319,12 +317,6 @@ class Resolver:
             role,
             self.attempts[file_id],
         )
-
-    def discover(self, role, scope, target, *, optional=False):
-        return self.locate(f"{role}.{scope}.{target}", optional=optional)
-
-    def blank_target(self, scope, target):
-        return self.locate(f"current.{scope}.{target}", allow_absent=True)
 
     def paired(self, source_path, from_id, to_id, pairing=None):
         if not pairing:

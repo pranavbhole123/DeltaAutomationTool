@@ -2,12 +2,11 @@ import base64
 import tempfile
 import unittest
 
-from bt_delta.demo import fixture
+from fake_perforce import fixture
 from bt_delta.planner import Planner
-from bt_delta.blank import BlankPlanner
-from bt_delta.reference import apply_reference_action, augment_actions_from_reference, copy_make_settings
-from bt_delta.transforms import TransformError
-from bt_delta.operations import select_actions, apply_actions
+from bt_delta.content.reference import apply_reference_action, augment_actions_from_reference, copy_make_settings
+from bt_delta.content.transforms import TransformError
+from bt_delta.content.operations import select_actions, apply_actions
 
 
 class ReferenceTests(unittest.TestCase):
@@ -96,13 +95,12 @@ class ReferenceTests(unittest.TestCase):
                           'm36x_sssi' in path and path.endswith('/device_common.mk'))
             rev, data, kind = p4.data[source]
             p4.data[source] = (rev, data + self.conditional_block.encode(), kind)
-            for builder in (Planner, BlankPlanner):
-                plan = builder(p4, config).build()
-                self.assertFalse([c for c in plan['checks'] if c['rule'] == 'system.packages' and c['status'] == 'blocked'])
-                preview = next(p for p in plan['previews'] if p['rule'] == 'system.packages')
-                self.assertIn(self.conditional_block, preview['content'])
-                change = next(c for c in plan['changes'] if 'system.packages' in c['rules'])
-                self.assertIn(self.conditional_block.encode(), base64.b64decode(change['after']))
+            plan = Planner(p4, config).build()
+            self.assertFalse([c for c in plan['checks'] if c['rule'] == 'system.packages' and c['status'] == 'blocked'])
+            preview = next(p for p in plan['previews'] if p['rule'] == 'system.packages')
+            self.assertIn(self.conditional_block, preview['content'])
+            change = next(c for c in plan['changes'] if 'system.packages' in c['rules'])
+            self.assertIn(self.conditional_block.encode(), base64.b64decode(change['after']))
 
     def test_slsi_system_and_vendor_copy_comment_blocks_and_keyword_includes(self):
         from test_make_content import MakeContentTests
@@ -114,15 +112,14 @@ class ReferenceTests(unittest.TestCase):
                     rev, _, kind = p4.data[path]
                     p4.data[path] = (rev, (MakeContentTests.sample +
                         '# other section\ninclude vendor/extra/Bluetooth.mk\nPRODUCT_PACKAGES += DontCopyMe\n').encode(), kind)
-            for builder in (Planner, BlankPlanner):
-                plan = builder(p4, config).build()
-                for rule in ('system.packages', 'vendor.packages'):
-                    check = next(c for c in plan['checks'] if c['rule'] == rule)
-                    self.assertEqual(check['status'], 'change', check)
-                    preview = next(p for p in plan['previews'] if p['rule'] == rule)
-                    self.assertIn('msnv12.bin', preview['content'])
-                    self.assertIn('include vendor/extra/Bluetooth.mk', preview['content'])
-                    self.assertNotIn('DontCopyMe', preview['content'])
+            plan = Planner(p4, config).build()
+            for rule in ('system.packages', 'vendor.packages'):
+                check = next(c for c in plan['checks'] if c['rule'] == rule)
+                self.assertEqual(check['status'], 'change', check)
+                preview = next(p for p in plan['previews'] if p['rule'] == rule)
+                self.assertIn('msnv12.bin', preview['content'])
+                self.assertIn('include vendor/extra/Bluetooth.mk', preview['content'])
+                self.assertNotIn('DontCopyMe', preview['content'])
 
     def test_copies_values_operators_comments_and_changed_include_path(self):
         source = 'BT ?= false # reference choice\ninclude vendor/new/BluetoothBoardConfigCommon.mk\n'

@@ -39,77 +39,43 @@ class DynamicFormTests(unittest.TestCase):
             [self.app.tabs.tab(tab, "text") for tab in self.app.tabs.tabs()],
         )
         self.assertTrue(str(self.app.settings).startswith(str(self.app.templates)))
-        self.assertTrue(
-            str(self.app.changelist_entry).startswith(str(self.app.templates))
-        )
-        self.assertEqual("Check checklist differences", self.app.compare_button["text"])
-        for removed in (
-            "preview_box",
-            "comparison_box",
-            "detail_box",
-            "log_box",
-            "demo",
-            "overrides",
-        ):
-            self.assertFalse(hasattr(self.app, removed))
-        self.assertIn("current_log_path", self.app.values)
-        self.assertNotIn("check_csc_features", self.app.values)
-        self.assertNotIn("chipset", self.app.values)
-        self.assertNotIn("jdm", self.app.values)
-        self.assertNotIn("ap", self.app.values)
-        self.select("qcom-qca.json")
-        self.assertEqual("qcom-qca", self.app.catalog["id"])
-        self.assertIn("current_log_path", self.app.values)
-        for key in ("radio_chip", "board_platform", "current_board_platform", "ant_support", "jdm", "slsi_ap", "hearing_aid"):
-            self.assertNotIn(key, self.app.values)
-        self.assertNotIn("current.system_template", self.app.values)
-        self.assertNotIn("check_csc_features", self.app.values)
-        self.select("qcom-wcn.json")
-        self.assertIn("current.system_template", self.app.values)
-        self.assertNotIn("ant_support", self.app.values)
-        self.assertIn("current_log_path", self.app.values)
-        for key in ("radio_chip", "board_platform", "current_board_platform"):
-            self.assertNotIn(key, self.app.values)
 
-    def test_picker_excludes_comparison_configs_and_schemas(self):
+        self.assertEqual(
+            {key for key in self.app.values if not key.startswith("perforce.")},
+            {"current.system_template", "current.vendor_template", "current.csc_path",
+             "reference.system_template", "reference.vendor_template", "reference.csc_path",
+             "model", "jdm", "check_csc_features", "current_log_path"},
+        )
+
+    def test_all_bundled_forms_discard_retired_saved_inputs(self):
+        for pack in ("slsi.json", "qcom-wcn.json", "qcom-qca.json"):
+            with self.subTest(pack=pack):
+                self.select(pack)
+                config = self.app.get_config(checked=False)
+                config["current"]["cp_template"] = "OLD_CP"
+                config["chipset"] = "old override"
+                self.app.values["current_log_path"].set("current.log")
+                config["current_log_path"] = self.app.values["current_log_path"].get()
+                config["comparison"] = {"changelists": [123]}
+                self.app.set_config(config)
+                saved = self.app.get_config(checked=False)
+                self.assertEqual("current.log", saved["current_log_path"])
+                self.assertNotIn("chipset", saved)
+                self.assertNotIn("comparison", saved)
+                self.assertNotIn("cp_template", saved["current"])
+                self.assertIn("jdm", saved)
+                self.assertIn("check_csc_features", saved)
+
+    def test_picker_excludes_schemas(self):
         for reload in (False, True):
             if reload:
                 self.app.select_rules()
             names = {Path(path).name for path in self.app.rules_combo["values"]}
             self.assertEqual({"slsi.json", "qcom-wcn.json", "qcom-qca.json"}, names)
 
-    def test_companion_change_requires_reload_before_generation_or_application(self):
-        from bt_delta.demo import fixture
-
-        with tempfile.TemporaryDirectory() as directory:
-            _, config = fixture(Path(directory) / "workspace")
-            rules = json.loads((ROOT / "checklist/slsi.json").read_text())
-            profile = json.loads((ROOT / "checklist/slsi.comparison.json").read_text())
-            rules_path = Path(directory) / "rules.json"
-            profile_path = rules_path.with_name(rules["comparison_file"])
-            rules_path.write_text(json.dumps(rules))
-            profile_path.write_text(json.dumps(profile))
-            config["rules_file"] = str(rules_path)
-            self.app.set_config(config)
-            config = self.app.get_config()
-            self.app.input_hash = digest(canonical(config))
-            self.app.plan = {"mode": "live"}
-            self.app.review_plan = {"changes": [{}]}
-            self.app.approved.set(True)
-            self.app.update_apply()
-            self.assertEqual("normal", str(self.app.apply_button["state"]))
-            profile["files"]["current.system.root_init"]["latest_scope"] = "context"
-            profile_path.write_text(json.dumps(profile))
-            self.app.update_apply()
-            self.assertEqual("disabled", str(self.app.apply_button["state"]))
-            with self.assertRaisesRegex(ValueError, "comparison settings changed"):
-                self.app.get_config()
-            self.app.select_rules()
-            self.app.get_config()
-            self.assertEqual("context", self.app.catalog["files"]["current.system.root_init"]["comparison"]["latest_scope"])
 
     def test_generated_reports_stay_on_disk_and_review_stays_compact(self):
-        from bt_delta.demo import fixture
+        from fake_perforce import fixture
 
         with tempfile.TemporaryDirectory() as directory:
             p4, config = fixture(Path(directory) / "workspace")
@@ -134,93 +100,12 @@ class DynamicFormTests(unittest.TestCase):
             self.assertTrue(
                 result["path"].with_name("empty-file-previews.txt").is_file()
             )
-            self.assertFalse(result["path"].with_name("comparison.txt").exists())
             self.assertEqual(str(self.app.review), self.app.tabs.select())
             self.app.approved.set(True)
             self.app.update_apply()
             self.assertEqual("normal", str(self.app.apply_button["state"]))
             self.app.values["perforce.user"].set("changed-user")
             self.assertEqual("disabled", str(self.app.apply_button["state"]))
-
-    def test_background_comparison_saves_reports_without_display(self):
-        from bt_delta.demo import fixture
-        from test_comparison import HistoryP4
-
-        with tempfile.TemporaryDirectory() as directory:
-            p4, config = fixture(Path(directory) / "workspace")
-            config["comparison"] = {"source": "submitted"}
-            self.app.set_config(config)
-            self.app.changelist.set("100, 100")
-            config = self.app.get_config()
-            self.assertEqual(["100"], config["comparison"]["changelists"])
-            p4.__class__ = HistoryP4
-            p4.history = {(p, row[0]): row[1] for p, row in p4.data.items()}
-            p4.reads, p4.unreadable = [], set()
-            p4.descriptions = {
-                "100": {
-                    "number": "100",
-                    "status": "submitted",
-                    "user": "dev",
-                    "client": "dev_workspace",
-                    "description": "Bring-up",
-                }
-            }
-            p4.change_files = {"100": []}
-            retained_plan = {"mode": "live"}
-            self.app.plan = retained_plan
-            retained_path = Path(directory) / "existing-plan.json"
-            self.app.plan_path = retained_path
-            self.app.tabs.select(self.app.templates)
-
-            def run_now(work, completed, message):
-                completed(work())
-
-            with patch("bt_delta.gui.BASE", Path(directory)), patch(
-                "bt_delta.gui.P4CLI", return_value=p4
-            ), patch.object(self.app, "run", side_effect=run_now):
-                self.app.check_differences()
-            folder = next((Path(directory) / "reports").iterdir())
-            self.assertTrue((folder / "comparison.txt").is_file())
-            self.assertTrue((folder / "comparison.json").is_file())
-            self.assertTrue(
-                (folder / "blank-plan" / "empty-file-previews.txt").is_file()
-            )
-            self.assertIs(retained_plan, self.app.plan)
-            self.assertEqual(retained_path, self.app.plan_path)
-            self.assertEqual(str(self.app.templates), self.app.tabs.select())
-            self.assertEqual(2, len(self.app.tabs.tabs()))
-            self.assertNotIn(
-                "SELECTED CHANGELISTS", self.app.summary_box.get("1.0", "end")
-            )
-            self.assertIn("comparison.txt", self.app.status.get())
-            self.assertFalse(p4.calls)
-
-    def test_generate_plan_does_not_run_changelist_comparison(self):
-        from bt_delta.demo import fixture
-
-        with tempfile.TemporaryDirectory() as directory:
-            p4, config = fixture(Path(directory) / "workspace")
-            config["comparison"] = {"changelists": ["100"]}
-            with patch("bt_delta.gui.BASE", Path(directory)), patch(
-                "bt_delta.gui.P4CLI", return_value=p4
-            ), patch("bt_delta.gui.compare_changelist") as compare:
-                result = generate_reports(config)
-            compare.assert_not_called()
-            verify_seal(json.loads(result["path"].read_text()))
-            self.assertFalse(result["path"].with_name("comparison.txt").exists())
-
-    def test_difference_button_requires_changelists_before_starting_work(self):
-        from bt_delta.demo import fixture
-
-        with tempfile.TemporaryDirectory() as directory:
-            _, config = fixture(directory)
-            self.app.set_config(config)
-            with patch.object(self.app, "run") as run, patch(
-                "bt_delta.gui.messagebox.showerror"
-            ) as error:
-                self.app.check_differences()
-            run.assert_not_called()
-            self.assertIn("numbered developer changelist", error.call_args.args[1])
 
     def test_background_work_keeps_active_tab_and_does_not_stream_logs(self):
         import threading
@@ -260,9 +145,6 @@ class DynamicFormTests(unittest.TestCase):
             path = Path(directory) / "rules.json"
             spec = json.loads((ROOT / "examples/camera-rules.json").read_text())
             path.write_text(json.dumps(spec))
-            path.with_name(spec["comparison_file"]).write_text(
-                (ROOT / "examples/camera-rules.comparison.json").read_text()
-            )
             self.app.set_config(
                 {
                     "rules_file": str(path),
@@ -289,43 +171,8 @@ class DynamicFormTests(unittest.TestCase):
             self.assertFalse(self.app.approved.get())
             self.assertEqual("camera-example", self.app.catalog["id"])
 
-    def test_saved_advanced_inputs_and_changelist_round_trip(self):
-        config = {
-            "rules_file": str(ROOT / "checklist/slsi.json"),
-            "ap": "erd8825",
-            "products": ["m34xnsxx", "m34xjxx"],
-            "model": "m34x",
-            "jdm": True,
-            "chipset": "s5e8825",
-            "paths": {"current.vendor.manifest": "//example/vendor/manifest.xml"},
-            "perforce": {"port": "p", "user": "u", "client": "c"},
-            "comparison": {"changelists": ["100"]},
-        }
-        self.app.set_config(config)
-        saved = self.app.get_config(checked=False)
-        self.assertEqual("erd8825", saved["ap"])
-        self.assertEqual(config["products"], saved["products"])
-        self.assertIs(True, saved["jdm"])
-        self.assertEqual(config["chipset"], saved["chipset"])
-        self.assertEqual(config["paths"], saved["paths"])
-        self.assertEqual("100", self.app.changelist.get())
-        self.app.select_rules()
-        self.assertEqual(config["paths"], self.app.get_config(checked=False)["paths"])
-        self.assertEqual(
-            config["comparison"], self.app.get_config(checked=False)["comparison"]
-        )
-        self.app.changelist.set("")
-        self.assertNotIn("comparison", self.app.get_config(checked=False))
-
-    def test_changelist_edit_invalidates_approval_and_rejects_invalid_numbers(self):
-        self.app.approved.set(True)
-        self.app.changelist.set("123, invalid")
-        self.assertFalse(self.app.approved.get())
-        with self.assertRaisesRegex(ValueError, "positive integer"):
-            self.app.get_config()
-
     def review_fixture(self, directory):
-        from bt_delta.demo import fixture
+        from fake_perforce import fixture
 
         p4, config = fixture(Path(directory) / "workspace")
         self.app.set_config(config)

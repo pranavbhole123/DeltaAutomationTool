@@ -5,12 +5,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bt_delta.blank import BlankPlanner
-from bt_delta.demo import fixture as slsi_fixture
-from bt_delta.operations import apply_actions, select_actions, selected_make_keys
+from fake_perforce import fixture as slsi_fixture
+from bt_delta.content.operations import apply_actions, select_actions, selected_make_keys
 from bt_delta.planner import Planner
-from bt_delta.spec import load_spec
-from bt_delta.transforms import TransformError
+from bt_delta.rules.spec import load_spec
+from bt_delta.content.transforms import TransformError
 from test_qualcomm_rules import fixture as qcom_fixture, OFFLOAD
 
 
@@ -168,8 +167,8 @@ class PackSectionTests(unittest.TestCase):
     def put(self, key, value):
         self.p4.data[self.paths[key]] = (1, value.encode(), "text")
 
-    def build(self, blank=False):
-        return (BlankPlanner if blank else Planner)(self.p4, self.config, self.spec).build()
+    def build(self):
+        return Planner(self.p4, self.config, self.spec).build()
 
     def test_reported_board_example_in_every_pack_and_plan_mode(self):
         for pack in ("slsi", "qcom-wcn", "qcom-qca"):
@@ -179,22 +178,21 @@ class PackSectionTests(unittest.TestCase):
             for scope in scopes:
                 self.put(f"reference.{scope}.board", board + "# Unrelated\nDO_NOT_COPY := true\n")
                 self.put(f"current.{scope}.board", "# elsewhere\nBLUETOOTH_QCOM_ENH_LOG := true\nKEEP := true\n")
-            for blank in (False, True):
-                with self.subTest(pack=pack, blank=blank):
-                    plan = self.build(blank)
-                    for scope in scopes:
-                        check = next(c for c in plan["checks"] if c["rule"] == scope + ".board")
-                        self.assertEqual(check["status"], "change", check)
-                        after = base64.b64decode(next(c["after"] for c in plan["changes"] if c["path"] == self.paths[f"current.{scope}.board"])).decode()
-                        for statement in board.splitlines()[1:7]:
-                            self.assertIn(statement, after)
-                        self.assertEqual(after.count("BLUETOOTH_QCOM_ENH_LOG"), 1)
-                        # SLSI vendor explicitly selects only BT statements;
-                        # system and QCOM keep their existing WLAN selector.
-                        if pack != "slsi" or scope == "system":
-                            self.assertIn("WLAN_CHIP := " + ("s5e8835" if pack == "slsi" else "wcn6750"), after)
-                        self.assertNotIn("DO_NOT_COPY", after)
-                    self.assertFalse(self.p4.calls)
+            with self.subTest(pack=pack):
+                plan = self.build()
+                for scope in scopes:
+                    check = next(c for c in plan["checks"] if c["rule"] == scope + ".board")
+                    self.assertEqual(check["status"], "change", check)
+                    after = base64.b64decode(next(c["after"] for c in plan["changes"] if c["path"] == self.paths[f"current.{scope}.board"])).decode()
+                    for statement in board.splitlines()[1:7]:
+                        self.assertIn(statement, after)
+                    self.assertEqual(after.count("BLUETOOTH_QCOM_ENH_LOG"), 1)
+                    # SLSI vendor explicitly selects only BT statements;
+                    # system and QCOM keep their existing WLAN selector.
+                    if pack != "slsi" or scope == "system":
+                        self.assertIn("WLAN_CHIP := " + ("s5e8835" if pack == "slsi" else "wcn6750"), after)
+                    self.assertNotIn("DO_NOT_COPY", after)
+                self.assertFalse(self.p4.calls)
             for change in plan["changes"]:
                 if change["path"] in [self.paths[f"current.{scope}.board"] for scope in scopes]:
                     self.p4.data[change["path"]] = (2, base64.b64decode(change["after"]), "text")
@@ -208,20 +206,19 @@ class PackSectionTests(unittest.TestCase):
             for scope in scopes:
                 self.put(f"reference.{scope}.features", "#bluetooth\nARBITRARY_FEATURE=TRUE\nifdef MODE\nNEW_FEATURE=$(VALUE)\nendif\n# Other\nUNRELATED=yes\nSEC_PRODUCT_FEATURE_BLUETOOTH_FALLBACK=TRUE\n")
                 self.put(f"current.{scope}.features", "#BT\nCURRENT_ONLY=TRUE\n# Other\nKEEP=yes\n")
-            for blank in (False, True):
-                with self.subTest(pack=pack, blank=blank):
-                    plan = self.build(blank)
-                    for scope in scopes:
-                        check = next(c for c in plan["checks"] if c["rule"] == scope + ".features")
-                        self.assertEqual(check["status"], "review" if pack == "slsi" and not blank else "change", check)
-                        if pack == "slsi" and not blank:
-                            self.assertIn("Current-only flags preserved for review: CURRENT_ONLY", check["message"])
-                        after = base64.b64decode(next(c["after"] for c in plan["changes"] if c["path"] == self.paths[f"current.{scope}.features"])).decode()
-                        self.assertIn("ARBITRARY_FEATURE=TRUE", after)
-                        self.assertIn("ifdef MODE\nNEW_FEATURE=$(VALUE)\nendif", after)
-                        self.assertIn("SEC_PRODUCT_FEATURE_BLUETOOTH_FALLBACK=TRUE", after)
-                        self.assertNotIn("UNRELATED", after)
-                        self.assertEqual(after.count("ARBITRARY_FEATURE"), 1)
+            with self.subTest(pack=pack):
+                plan = self.build()
+                for scope in scopes:
+                    check = next(c for c in plan["checks"] if c["rule"] == scope + ".features")
+                    self.assertEqual(check["status"], "review" if pack == "slsi" else "change", check)
+                    if pack == "slsi":
+                        self.assertIn("Current-only flags preserved for review: CURRENT_ONLY", check["message"])
+                    after = base64.b64decode(next(c["after"] for c in plan["changes"] if c["path"] == self.paths[f"current.{scope}.features"])).decode()
+                    self.assertIn("ARBITRARY_FEATURE=TRUE", after)
+                    self.assertIn("ifdef MODE\nNEW_FEATURE=$(VALUE)\nendif", after)
+                    self.assertIn("SEC_PRODUCT_FEATURE_BLUETOOTH_FALLBACK=TRUE", after)
+                    self.assertNotIn("UNRELATED", after)
+                    self.assertEqual(after.count("ARBITRARY_FEATURE"), 1)
 
     def test_qca_section_copy_keeps_removals_and_ant_gating_in_both_modes(self):
         for ant in ("disabled", "enabled"):
@@ -232,28 +229,27 @@ class PackSectionTests(unittest.TestCase):
                         "include vendor/samsung/bluetooth_device.mk\n"
                         "ifeq ($(shell secspfbool SEC_PRODUCT_FEATURE_BLUETOOTH_SUPPORT_A2DP_OFFLOAD), y)\n"
                         "PRODUCT_PACKAGES += libbthost_if vendor.samsung.hardware.bluetooth.a2dp@1.0-impl KeepModule\nendif\n")
-            self.put("reference.vendor.board", board)
+            self.put("reference.vendor.board", board.replace("qualcomm-uart", "disabled") if ant == "disabled" else board)
             self.put("reference.vendor.packages", packages)
-            for blank in (False, True):
-                with self.subTest(ant=ant, blank=blank):
-                    plan = self.build(blank)
-                    # Check additions as well as final file bytes: preview must
-                    # not propose adding what a later rule requires absent.
-                    for kind in ("board", "packages"):
-                        check = next(c for c in plan["checks"] if c["rule"] == "vendor." + kind)
-                        self.assertEqual(check["status"], "change", check)
-                        preview = "\n".join(p["content"] for p in plan["previews"] if p["rule"] == "vendor." + kind)
-                        for forbidden in ("TARGET_HAS_SPLIT_A2DP_FEATURE", "libbthost_if", legacy.strip(), "AntHalService", "BOARD_HAVE_ANT_WIRELESS"):
-                            self.assertNotIn(forbidden, preview)
-                        after = base64.b64decode(next(c["after"] for c in plan["changes"] if c["path"] == self.paths["current.vendor." + kind])).decode()
-                        for forbidden in ("TARGET_HAS_SPLIT_A2DP_FEATURE", "libbthost_if", legacy.strip()):
-                            self.assertNotIn(forbidden, after)
-                        ant_member = "BOARD_HAVE_ANT_WIRELESS" if kind == "board" else "AntHalService"
-                        self.assertEqual(ant_member in after, ant == "enabled")
-                    preview = next(p["content"] for p in plan["previews"] if p["rule"] == "vendor.packages")
-                    self.assertIn("arbitrary_firmware", preview)
-                    self.assertIn("KeepModule", preview)
-                    self.assertIn("include vendor/samsung/bluetooth_device.mk", preview)
+            with self.subTest(ant=ant):
+                plan = self.build()
+                # Check additions as well as final file bytes: preview must
+                # not propose adding what a later rule requires absent.
+                for kind in ("board", "packages"):
+                    check = next(c for c in plan["checks"] if c["rule"] == "vendor." + kind)
+                    self.assertEqual(check["status"], "change", check)
+                    preview = "\n".join(p["content"] for p in plan["previews"] if p["rule"] == "vendor." + kind)
+                    for forbidden in ("TARGET_HAS_SPLIT_A2DP_FEATURE", "libbthost_if", legacy.strip(), "AntHalService", "BOARD_HAVE_ANT_WIRELESS"):
+                        self.assertNotIn(forbidden, preview)
+                    after = base64.b64decode(next(c["after"] for c in plan["changes"] if c["path"] == self.paths["current.vendor." + kind])).decode()
+                    for forbidden in ("TARGET_HAS_SPLIT_A2DP_FEATURE", "libbthost_if", legacy.strip()):
+                        self.assertNotIn(forbidden, after)
+                    ant_member = "BOARD_HAVE_ANT_WIRELESS" if kind == "board" else "AntHalService"
+                    self.assertEqual(ant_member in after, ant == "enabled")
+                preview = next(p["content"] for p in plan["previews"] if p["rule"] == "vendor.packages")
+                self.assertIn("arbitrary_firmware", preview)
+                self.assertIn("KeepModule", preview)
+                self.assertIn("include vendor/samsung/bluetooth_device.mk", preview)
 
 
 if __name__ == "__main__":

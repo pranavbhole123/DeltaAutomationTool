@@ -12,9 +12,8 @@ import logging
 import tkinter as tk
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-from .config import validate
-from .spec import DEFAULT_SPEC, load_spec, get_value, set_value
-from .comparison import compare_changelist, parse_changelists, save_comparison
+from .config import input_settings, validate
+from .rules.spec import DEFAULT_SPEC, load_spec, get_value, set_value
 from .executor import execute
 from .perforce import P4CLI
 from .planner import Planner, canonical, compact_summary, digest, save_plan
@@ -32,21 +31,6 @@ def generate_reports(config):
         / (datetime.now().strftime("%Y%m%d-%H%M%S-%f") + "-" + plan["digest"][:8])
     )
     return {"plan": plan, "path": save_plan(plan, folder)}
-
-
-def save_checklist_comparison(config):
-    """Run the independent read-only comparison and save its complete report."""
-    options = config.get("comparison", {})
-    numbers = parse_changelists(options.get("changelists", []))
-    report = compare_changelist(
-        P4CLI(config["perforce"]), config, numbers, source=options.get("source", "auto")
-    )
-    folder = (
-        BASE
-        / "reports"
-        / (datetime.now().strftime("%Y%m%d-%H%M%S-%f") + "-compare-" + numbers[0])
-    )
-    return save_comparison(report, folder)
 
 
 def review_line_tag(line):
@@ -111,7 +95,7 @@ class App(ttk.Frame):
             values=[
                 str(p)
                 for p in sorted((BASE / "checklist").glob("*.json"))
-                if not p.name.endswith((".schema.json", ".comparison.json"))
+                if not p.name.endswith(".schema.json")
             ],
         )
         self.rules_combo.pack(side="left", fill="x", expand=True)
@@ -152,25 +136,6 @@ class App(ttk.Frame):
             ]
         ):
             self.entry(self.settings, key, label, i, width=48)
-        self.changelist = tk.StringVar()
-        self.changelist.trace_add("write", lambda *_: self.invalidate())
-        ttk.Label(self.settings, text="Changelists (optional)").grid(
-            row=4, column=0, sticky="w", padx=(0, 14), pady=4
-        )
-        self.changelist_entry = ttk.Entry(
-            self.settings, textvariable=self.changelist, width=48
-        )
-        self.changelist_entry.grid(row=4, column=1, sticky="ew", pady=4)
-        self.compare_button = ttk.Button(
-            self.settings,
-            text="Check checklist differences",
-            command=self.check_differences,
-        )
-        self.compare_button.grid(row=5, column=1, sticky="w", pady=(4, 4))
-        ttk.Label(
-            self.settings,
-            text="Comma or space separated. Results are saved to disk.",
-        ).grid(row=6, column=1, sticky="w", pady=(0, 3))
         ttk.Label(self.settings, text="Uses your existing p4 login ticket.").grid(
             row=7, column=1, sticky="w", pady=(3, 0)
         )
@@ -279,7 +244,7 @@ class App(ttk.Frame):
             values=[
                 str(p)
                 for p in sorted((BASE / "checklist").glob("*.json"))
-                if not p.name.endswith((".schema.json", ".comparison.json"))
+                if not p.name.endswith(".schema.json")
             ]
         )
         try:
@@ -292,8 +257,6 @@ class App(ttk.Frame):
                 "perforce": config.get("perforce", {}),
                 "paths": config.get("paths", {}) if old == path else {},
             }
-            if old == path and "comparison" in config:
-                fresh["comparison"] = config["comparison"]
             for key in spec["inputs"]:
                 value = get_value(config, key)
                 if value is not None:
@@ -311,9 +274,6 @@ class App(ttk.Frame):
             self.values[key].set(path)
 
     def set_config(self, config, *, spec=None):
-        comparison = config.get("comparison", {})
-        if not isinstance(comparison, dict):
-            raise ValueError("comparison must be an object in the saved inputs")
         path = str(
             Path(config.get("rules_file") or DEFAULT_SPEC).expanduser().resolve()
         )
@@ -321,14 +281,8 @@ class App(ttk.Frame):
         self.catalog, self.active_rules_path = spec, path
         self.rules_path.set(path)
         self.rules_title.set(spec["title"] + "  ·  schema 2")
-        self.extra_config = copy.deepcopy(config)
+        self.extra_config = input_settings(config, spec)
         self.extra_config["rules_file"] = path
-        numbers = comparison.get("changelists", "")
-        self.changelist.set(
-            ", ".join(str(n) for n in numbers)
-            if isinstance(numbers, list)
-            else str(numbers or "")
-        )
         for child in self.input_form.winfo_children():
             child.destroy()
         self.values = {
@@ -398,26 +352,11 @@ class App(ttk.Frame):
             set_value(result, key, value)
         # Advanced overrides stay in loaded inputs without an extra GUI editor.
         result.setdefault("paths", {})
-        comparison = result.get("comparison", {}).copy()
-        numbers = self.changelist.get().strip()
-        if numbers:
-            try:
-                comparison["changelists"] = parse_changelists(numbers)
-            except ValueError:
-                if checked:
-                    raise
-                comparison["changelists"] = numbers
-        else:
-            comparison.pop("changelists", None)
-        if comparison:
-            result["comparison"] = comparison
-        else:
-            result.pop("comparison", None)
         if checked:
             fresh_spec = load_spec(result["rules_file"])
             if fresh_spec != self.catalog:
                 raise ValueError(
-                    "Rules or comparison settings changed on disk. Reload the pack in tab 1 and generate a fresh plan."
+                    "Rules changed on disk. Reload the pack in tab 1 and generate a fresh plan."
                 )
             return validate(result, self.catalog)
         return result
@@ -460,7 +399,6 @@ class App(ttk.Frame):
             return
         self.busy = True
         self.plan_button.configure(state="disabled")
-        self.compare_button.configure(state="disabled")
         self.apply_button.configure(state="disabled")
         self.set_selection_enabled(False)
         self.approval_checkbox.configure(state="disabled")
@@ -481,7 +419,6 @@ class App(ttk.Frame):
                 completed, result, error = self.events.get_nowait()
                 self.busy = False
                 self.plan_button.configure(state="normal")
-                self.compare_button.configure(state="normal")
                 if error:
                     self.status.set("Operation failed. See runtime.log for details.")
                     messagebox.showerror("Delta Automation", error)
@@ -494,7 +431,6 @@ class App(ttk.Frame):
             logging.exception("GUI result handling failed")
             self.busy = False
             self.plan_button.configure(state="normal")
-            self.compare_button.configure(state="normal")
             self.status.set("Operation failed. See runtime.log for details.")
         finally:
             if not self.busy:
@@ -599,22 +535,6 @@ class App(ttk.Frame):
         self.summary_box.configure(state="disabled")
         self.summary_box.yview_moveto(position)
 
-    def check_differences(self):
-        if self.busy:
-            return
-        try:
-            config = self.get_config()
-            parse_changelists(config.get("comparison", {}).get("changelists", []))
-            self.run(
-                lambda: save_checklist_comparison(config),
-                lambda output: self.status.set(
-                    f"Checklist comparison saved to {output}"
-                ),
-                "Checking checklist differences and saving the report…",
-            )
-        except Exception as exc:
-            messagebox.showerror("Checklist comparison", str(exc))
-
     def generate(self):
         if self.busy:
             return
@@ -691,6 +611,8 @@ class App(ttk.Frame):
 
 
 def launch():
+    logging.basicConfig(filename=BASE / "runtime.log", level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(message)s")
     root = tk.Tk()
     root.title("Delta Automation")
     root.geometry("1120x820")

@@ -4,87 +4,70 @@
   "title": "QCOM-QCA Bluetooth Delta",
   "source": "159551_BT Delta Checklist.xlsx / QCOM-QCA",
   "inputs": {
-    "reference.vendor_template": {
+    "current.system_template": {
       "type": "string",
-      "label": "Reference vendor template",
-      "required": true
+      "label": "Current system template",
+      "required": false,
+      "group": "Templates"
     },
     "current.vendor_template": {
       "type": "string",
       "label": "Current vendor template",
-      "required": true
+      "required": true,
+      "group": "Templates"
+    },
+    "current.csc_path": {
+      "type": "depot",
+      "label": "Current CSC root",
+      "default": "",
+      "required_when": {
+        "input": "check_csc_features"
+      },
+      "group": "Templates"
+    },
+    "reference.system_template": {
+      "type": "string",
+      "label": "Reference system template",
+      "required": false,
+      "group": "Templates"
+    },
+    "reference.vendor_template": {
+      "type": "string",
+      "label": "Reference vendor template",
+      "required": true,
+      "group": "Templates"
+    },
+    "reference.csc_path": {
+      "type": "depot",
+      "label": "Reference CSC root",
+      "default": "",
+      "required_when": {
+        "input": "check_csc_features"
+      },
+      "group": "Templates"
     },
     "model": {
       "type": "string",
-      "label": "Reference model (also current when log is blank)",
+      "label": "Model",
       "required": true,
       "pattern": "[A-Za-z0-9_.-]+"
-    },
-    "radio_chip": {
-      "type": "string",
-      "label": "WLAN / Bluetooth chip (optional; infer from reference)",
-      "default": "",
-      "pattern": "[A-Za-z0-9_.-]+",
-      "visible": false
-    },
-    "current_log_path": {
-      "type": "path",
-      "label": "Current vendor build log (optional)",
-      "default": ""
-    },
-    "board_platform": {
-      "type": "string",
-      "label": "AP / target board (optional; infer from reference)",
-      "default": "",
-      "pattern": "[A-Za-z0-9_.-]+",
-      "visible": false
-    },
-    "current_board_platform": {
-      "type": "string",
-      "label": "Current target board override (optional)",
-      "default": "",
-      "pattern": "[A-Za-z0-9_.-]+",
-      "visible": false
-    },
-    "ant_support": {
-      "type": "choice",
-      "label": "ANT+ eligibility",
-      "choices": [
-        "infer",
-        "enabled",
-        "disabled"
-      ],
-      "default": "infer",
-      "help": "Infer uses reference BOARD_ANT_WIRELESS_DEVICE support. Unresolved eligibility requires review.",
-      "visible": false
     },
     "jdm": {
       "type": "boolean",
       "label": "JDM",
       "default": false,
-      "visible": false
+      "group": "Project"
     },
-    "slsi_ap": {
-      "type": "choice",
-      "label": "AP is SLSI",
-      "choices": [
-        "unknown",
-        "yes",
-        "no"
-      ],
-      "default": "unknown",
-      "visible": false
+    "check_csc_features": {
+      "type": "boolean",
+      "label": "Check CSC features",
+      "default": false,
+      "group": "Templates"
     },
-    "hearing_aid": {
-      "type": "choice",
-      "label": "Hearing aid eligibility",
-      "choices": [
-        "infer",
-        "enabled",
-        "disabled"
-      ],
-      "default": "infer",
-      "visible": false
+    "current_log_path": {
+      "type": "path",
+      "label": "Current vendor build log (optional)",
+      "default": ""
     }
   },
   "sources": {
@@ -97,6 +80,26 @@
       "kind": "template",
       "input": "current.vendor_template",
       "role": "current"
+    },
+    "current.csc": {
+      "kind": "depot_root",
+      "root": {
+        "var": "current.csc_root"
+      },
+      "role": "current",
+      "when": {
+        "input": "check_csc_features"
+      }
+    },
+    "reference.csc": {
+      "kind": "depot_root",
+      "root": {
+        "var": "reference.csc_root"
+      },
+      "role": "reference",
+      "when": {
+        "input": "check_csc_features"
+      }
     }
   },
   "lookups": {
@@ -158,17 +161,10 @@
     "reference.chip": {
       "value": {
         "lower": {
-          "coalesce": [
-            {
-              "input": "radio_chip"
-            },
-            {
-              "assignment": {
-                "file": "reference.vendor.board",
-                "key": "WLAN_CHIP"
-              }
-            }
-          ]
+          "assignment": {
+            "file": "reference.vendor.board",
+            "key": "WLAN_CHIP"
+          }
         }
       }
     },
@@ -180,26 +176,16 @@
     "reference.ap": {
       "value": {
         "lower": {
-          "coalesce": [
-            {
-              "input": "board_platform"
-            },
-            {
-              "assignment": {
-                "file": "reference.vendor.board",
-                "key": "TARGET_BOARD_PLATFORM"
-              }
-            }
-          ]
+          "assignment": {
+            "file": "reference.vendor.board",
+            "key": "TARGET_BOARD_PLATFORM"
+          }
         }
       }
     },
     "current.ap": {
       "value": {
         "coalesce": [
-          {
-            "input": "current_board_platform"
-          },
           {
             "var": "log.board"
           },
@@ -221,35 +207,17 @@
     },
     "ant.enabled": {
       "value": {
-        "if": {
-          "eq": [
-            {
-              "input": "ant_support"
-            },
-            "infer"
-          ]
-        },
-        "then": {
-          "eq": [
-            {
-              "lower": {
-                "assignment": {
-                  "file": "reference.vendor.board",
-                  "key": "BOARD_ANT_WIRELESS_DEVICE"
-                }
+        "eq": [
+          {
+            "lower": {
+              "assignment": {
+                "file": "reference.vendor.board",
+                "key": "BOARD_ANT_WIRELESS_DEVICE"
               }
-            },
-            "qualcomm-uart"
-          ]
-        },
-        "else": {
-          "eq": [
-            {
-              "input": "ant_support"
-            },
-            "enabled"
-          ]
-        }
+            }
+          },
+          "qualcomm-uart"
+        ]
       }
     },
     "hearing.enabled": {
@@ -274,31 +242,43 @@
         "then": false,
         "else": {
           "if": {
-            "eq": [
-              {
-                "input": "hearing_aid"
-              },
-              "infer"
-            ]
+            "present": {
+              "var": "current.ap"
+            }
           },
-          "then": {
-            "if": {
-              "present": {
-                "var": "current.ap"
-              }
-            },
-            "then": true,
-            "else": null
+          "then": true,
+          "else": null
+        }
+      }
+    },
+    "current.csc_root": {
+      "value": {
+        "path_root": {
+          "path": {
+            "input": "current.csc_path"
           },
-          "else": {
-            "eq": [
-              {
-                "input": "hearing_aid"
-              },
-              "enabled"
-            ]
+          "component": {
+            "var": "current.model"
           }
         }
+      },
+      "when": {
+        "input": "check_csc_features"
+      }
+    },
+    "reference.csc_root": {
+      "value": {
+        "path_root": {
+          "path": {
+            "input": "reference.csc_path"
+          },
+          "component": {
+            "var": "reference.model"
+          }
+        }
+      },
+      "when": {
+        "input": "check_csc_features"
       }
     }
   },
@@ -636,6 +616,42 @@
           "client_relative": "android/vendor/qcom/opensource/core-utils/vendor_framework_compatibility_matrix.xml"
         }
       ]
+    },
+    "current.csc.features": {
+      "source": "current.csc",
+      "kind": "tree",
+      "format": "json",
+      "routes": [
+        {
+          "depot": {
+            "var": "current.csc_root"
+          }
+        }
+      ],
+      "filter": {
+        "basename": "customer_carrier_feature_plain.json"
+      },
+      "when": {
+        "input": "check_csc_features"
+      }
+    },
+    "reference.csc.features": {
+      "source": "reference.csc",
+      "kind": "tree",
+      "format": "json",
+      "routes": [
+        {
+          "depot": {
+            "var": "reference.csc_root"
+          }
+        }
+      ],
+      "filter": {
+        "basename": "customer_carrier_feature_plain.json"
+      },
+      "when": {
+        "input": "check_csc_features"
+      }
     }
   },
   "rules": [
@@ -1116,12 +1132,12 @@
         }
       ],
       "when": {
-        "eq": [
-          {
-            "input": "slsi_ap"
+        "matches": {
+          "value": {
+            "var": "current.ap"
           },
-          "yes"
-        ]
+          "pattern": "(?i)^(?:s5e|exynos|erd|universal)[0-9]+"
+        }
       }
     },
     {
@@ -1135,16 +1151,15 @@
         {
           "op": "manual",
           "status": "review",
-          "message": "Select whether the AP is SLSI before checking the B17 btpower/ssrdump commands."
+          "message": "AP platform unavailable. Review the B17 power and dump commands."
         }
       ],
       "when": {
-        "eq": [
-          {
-            "input": "slsi_ap"
-          },
-          "unknown"
-        ]
+        "not": {
+          "present": {
+            "var": "current.ap"
+          }
+        }
       }
     },
     {
@@ -1373,11 +1388,44 @@
           }
         }
       ]
+    },
+    {
+      "id": "csc.features",
+      "title": "Add missing customer_carrier_feature_plain.json files and keys across all regions",
+      "source": "Optional CSC features",
+      "when": {
+        "input": "check_csc_features"
+      },
+      "disabled_message": "CSC feature checks are disabled. Select Check CSC features to include them.",
+      "steps": [
+        {
+          "op": "json.merge_missing",
+          "from": {
+            "file": "reference.csc.features"
+          },
+          "to": {
+            "file": "current.csc.features"
+          },
+          "policy": {
+            "report_current_only": true
+          },
+          "inventory": {
+            "label": "CSC",
+            "markers": [
+              "customer.xml",
+              "omc.info"
+            ],
+            "filename_prefix": "customer_carrier_feature",
+            "parent_dirs": [
+              "system"
+            ]
+          }
+        }
+      ]
     }
   ],
   "report": {
     "title": "QCOM-QCA Delta report",
     "changelist": "QCOM-QCA delta for ${current.model}"
-  },
-  "comparison_file": "qcom-qca.comparison.json"
+  }
 }

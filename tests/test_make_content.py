@@ -1,7 +1,7 @@
 import unittest
 
-from bt_delta.operations import select_actions, apply_actions
-from bt_delta.transforms import TransformError
+from bt_delta.content.operations import select_actions, apply_actions
+from bt_delta.content.transforms import TransformError
 
 
 class MakeContentTests(unittest.TestCase):

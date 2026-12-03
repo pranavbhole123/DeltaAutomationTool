@@ -1,6 +1,5 @@
-"""Double-click/run this file for the GUI; arguments select CLI commands."""
-import sys
-from bt_delta.cli import main
+"""Start the Delta Automation desktop application."""
+from bt_delta.gui import launch
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1:] or ["gui"]))
+    launch()

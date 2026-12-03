@@ -265,11 +265,6 @@
             "required": [],
             "additionalProperties": false
           },
-          "comparison": {
-            "$ref": "comparison-v1.schema.json#/$defs/file_policy",
-            "deprecated": true,
-            "description": "Legacy inline policy. New packs put policies in the companion comparison file."
-          },
           "when": {
             "$ref": "#/$defs/expression"
           }
@@ -377,17 +372,6 @@
         "additionalProperties": false
       },
       "minItems": 0
-    },
-    "comparison": {
-      "$ref": "comparison-v1.schema.json#/$defs/exclusions",
-      "deprecated": true,
-      "description": "Legacy inline configuration. New packs use comparison_file."
-    },
-    "comparison_file": {
-      "type": "string",
-      "minLength": 1,
-      "pattern": "\\S",
-      "description": "Comparison configuration path, resolved relative to this rules file. Cannot be combined with inline comparison settings."
     }
   },
   "required": [

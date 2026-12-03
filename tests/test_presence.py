@@ -3,12 +3,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bt_delta.blank import BlankPlanner
-from bt_delta.csc import add_missing_features
-from bt_delta.demo import fixture
+from bt_delta.content.json_ops import merge_missing as add_missing_features
+from fake_perforce import fixture
 from bt_delta.planner import Planner, summary
-from bt_delta.reference import copy_make_settings
-from bt_delta.transforms import transform
+from bt_delta.content.reference import copy_make_settings
+from bt_delta.content.transforms import transform
 
 
 class PresenceTests(unittest.TestCase):
@@ -165,8 +164,6 @@ class PresenceTests(unittest.TestCase):
             current_preview = next(item for item in plan['previews'] if item['rule'] == 'system.postfs')
             self.assertEqual(current_preview['content'], preview['content'])
             self.assertTrue(any('file-wide presence check: ' + target in line and 'line 2 in [on init]' in line for line in messages))
-            blank = BlankPlanner(p4, config).build()
-            self.assertEqual(next(item for item in blank['previews'] if item['rule'] == 'system.postfs')['content'], preview['content'])
 
 
 if __name__ == '__main__':

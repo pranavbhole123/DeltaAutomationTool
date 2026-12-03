@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from bt_delta.transforms import TransformError, transform
+from bt_delta.content.transforms import TransformError, transform
 
 
 class TransformTests(unittest.TestCase):

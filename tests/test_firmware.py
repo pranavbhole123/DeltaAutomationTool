@@ -1,12 +1,12 @@
 """Firmware checks use mapped paths, without reading or comparing binaries."""
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from bt_delta.blank import BlankPlanner
-from bt_delta.catalog import CHIPSETS, default_catalog
-from bt_delta.demo import fixture
+from bt_delta.rules.spec import load_spec
+from fake_perforce import fixture
 from bt_delta.planner import Planner
 
 
@@ -15,7 +15,7 @@ class FirmwareTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.p4, self.config = fixture(Path(temp.name))
-        self.catalog = default_catalog()
+        self.catalog = load_spec()
         self.catalog['rules'] = [r for r in self.catalog['rules'] if r['id'] == 'vendor.firmware']
         self.current = next(p for p in self.p4.data if 'COOSA' in p and p.endswith('/mx140.bin'))
         self.reference = next(p for p in self.p4.data if 'BENI' in p and p.endswith('/mx140.bin'))
@@ -32,36 +32,35 @@ class FirmwareTests(unittest.TestCase):
 
     def test_each_chipset_checks_its_current_family_without_reference_or_hash(self):
         del self.p4.data[self.reference]
-        self.config['firmware_sha256'] = 'obsolete setting is ignored'
         content = self.p4.data.pop(self.current)
-        for chipset, family in CHIPSETS.items():
+        for chipset, family in self.catalog['lookups']['firmware'].items():
             path = self.current.replace('/quartz_s621p/', f'/{family}/')
             self.p4.data[path] = content
-            self.config['chipset'] = chipset
-            for builder in (Planner, BlankPlanner):
-                with self.subTest(chipset=chipset, builder=builder.__name__):
-                    check = self.build(builder)
-                    self.assertEqual('pass', check['status'])
-                    self.assertIn(family, check['message'])
-                    self.assertEqual([path], check['paths'])
-                    self.assertNotIn('SHA', check['message'])
+            for board, (rev, data, kind) in list(self.p4.data.items()):
+                if board.endswith('/BoardConfigCommon.mk') and 'BENI' in board:
+                    data = re.sub(rb'WLAN_CHIP := "[^"]+"', f'WLAN_CHIP := "{chipset}"'.encode(), data)
+                    self.p4.data[board] = rev, data, kind
+            with self.subTest(chipset=chipset, Planner=Planner.__name__):
+                check = self.build(Planner)
+                self.assertEqual('pass', check['status'])
+                self.assertIn(family, check['message'])
+                self.assertEqual([path], check['paths'])
+                self.assertNotIn('SHA', check['message'])
             del self.p4.data[path]
 
     def test_missing_current_firmware_is_review_even_with_reference_present(self):
         del self.p4.data[self.current]
-        for builder in (Planner, BlankPlanner):
-            check = self.build(builder)
-            self.assertEqual('review', check['status'])
-            self.assertIn(self.current, check['message'])
+        check = self.build(Planner)
+        self.assertEqual('review', check['status'])
+        self.assertIn(self.current, check['message'])
 
     def test_override_cannot_pass_with_the_wrong_family(self):
         wrong = self.current.replace('/quartz_s621p/', '/papaya_s620/')
         self.p4.data[wrong] = self.p4.data.pop(self.current)
         self.config['paths']['current.vendor.firmware'] = wrong
-        for builder in (Planner, BlankPlanner):
-            check = self.build(builder)
-            self.assertEqual('review', check['status'])
-            self.assertIn('/firmware/quartz_s621p/', check['message'])
+        check = self.build(Planner)
+        self.assertEqual('review', check['status'])
+        self.assertIn('/firmware/quartz_s621p/', check['message'])
 
 
 if __name__ == '__main__':

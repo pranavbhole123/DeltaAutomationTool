@@ -23,8 +23,7 @@
       "required_when": {
         "input": "check_csc_features"
       },
-      "group": "Templates",
-      "visible": false
+      "group": "Templates"
     },
     "reference.system_template": {
       "type": "string",
@@ -45,8 +44,7 @@
       "required_when": {
         "input": "check_csc_features"
       },
-      "group": "Templates",
-      "visible": false
+      "group": "Templates"
     },
     "model": {
       "type": "string",
@@ -69,64 +67,23 @@
         }
       }
     },
-    "chipset": {
-      "type": "string",
-      "label": "Chipset (optional)",
-      "default": "",
-      "pattern": "[A-Za-z0-9_.-]+",
-      "visible": false,
+    "jdm": {
+      "type": "boolean",
+      "label": "JDM",
+      "default": false,
       "group": "Project"
     },
-    "ap": {
-      "type": "string",
-      "label": "AP directory",
-      "default": "",
-      "pattern": "[A-Za-z0-9_.-]+",
-      "visible": false,
-      "group": "Project"
-    },
-    "common_device": {
-      "type": "string",
-      "label": "Common device",
-      "default": "",
-      "pattern": "[A-Za-z0-9_.-]+",
-      "visible": false,
-      "group": "Project"
-    },
-    "hcf_variant": {
-      "type": "string",
-      "label": "HCF folder",
-      "default": "",
-      "pattern": "[A-Za-z0-9_.-]+",
-      "visible": false,
-      "group": "Project"
+    "check_csc_features": {
+      "type": "boolean",
+      "label": "Check CSC features",
+      "default": false,
+      "group": "Templates"
     },
     "current_log_path": {
       "type": "path",
       "label": "Current build log (optional)",
       "default": "",
       "group": "Project"
-    },
-    "jdm": {
-      "type": "boolean",
-      "label": "JDM",
-      "default": false,
-      "group": "Project",
-      "visible": false
-    },
-    "check_csc_features": {
-      "type": "boolean",
-      "label": "Check CSC features",
-      "default": false,
-      "group": "Templates",
-      "visible": false
-    },
-    "products": {
-      "type": "list",
-      "label": "TARGET_PRODUCT names",
-      "default": [],
-      "pattern": "[A-Za-z0-9_.-]+",
-      "visible": false
     }
   },
   "sources": {
@@ -223,14 +180,7 @@
     },
     "reference.common_device": {
       "value": {
-        "coalesce": [
-          {
-            "input": "common_device"
-          },
-          {
-            "template": "${reference.model}_common"
-          }
-        ]
+        "template": "${reference.model}_common"
       },
       "export": "common_device"
     },
@@ -280,9 +230,6 @@
           "strip": {
             "coalesce": [
               {
-                "input": "chipset"
-              },
-              {
                 "var": "reference.board_chip"
               },
               {
@@ -310,9 +257,6 @@
     "reference.ap": {
       "value": {
         "coalesce": [
-          {
-            "input": "ap"
-          },
           {
             "lookup": {
               "table": "ap",
@@ -1642,9 +1586,6 @@
           },
           "choose": {
             "field": "variant",
-            "input": {
-              "input": "hcf_variant"
-            },
             "prefix": {
               "var": "reference.model"
             },
@@ -1652,11 +1593,7 @@
             "export": {
               "variant": "hcf_variant",
               "products": "products"
-            },
-            "required_members": {
-              "input": "products"
-            },
-            "members_field": "products"
+            }
           },
           "related": {
             "reference": "reference.vendor.hcf",
@@ -1681,7 +1618,7 @@
             "template": "/firmware/${current.firmware}/"
           },
           "message": {
-            "template": "Mapped current firmware path exists for ${current.chipset} \u2192 ${current.firmware}."
+            "template": "Mapped current firmware path exists for ${current.chipset} → ${current.firmware}."
           },
           "policy": {
             "on_missing": "review"
@@ -1742,6 +1679,5 @@
       },
       "message": "Reference WLAN_VENDOR is not SLSI (8)"
     }
-  ],
-  "comparison_file": "slsi.comparison.json"
+  ]
 }

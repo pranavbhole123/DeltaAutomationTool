@@ -8,13 +8,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from bt_delta.blank import BlankPlanner
-from bt_delta.comparison import compare_changelist, comparison_summary
-from bt_delta.config import validate, load
-from bt_delta.demo import DemoP4
+from bt_delta.config import validate
+from fake_perforce import FakeP4
 from bt_delta.executor import execute
-from bt_delta.expressions import Values, Unresolved
-from bt_delta.operations import (
+from bt_delta.rules.expressions import Values, Unresolved
+from bt_delta.content.operations import (
     remove_content,
     ensure_text_lines,
     xml_operation,
@@ -23,8 +21,7 @@ from bt_delta.operations import (
 )
 from bt_delta.planner import Planner, verify_seal
 from bt_delta.resolver import Resolver, DiscoveryMiss
-from bt_delta.spec import load_spec, validate_spec, SpecError
-from test_comparison import HistoryP4
+from bt_delta.rules.spec import load_spec, validate_spec, SpecError
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,7 +38,7 @@ class RuleFixture(unittest.TestCase):
             "component": "camera",
             "perforce": {"port": "OFFLINE", "user": "demo", "client": "demo_workspace"},
         }
-        self.p4 = DemoP4(self.root / "workspace")
+        self.p4 = FakeP4(self.root / "workspace")
         for name, side in [("OLD", "old"), ("NEW", "new")]:
             self.p4.specs[name] = {
                 "Client": name,
@@ -108,8 +105,8 @@ class RuleFixture(unittest.TestCase):
         )
         return path
 
-    def plan(self, spec=None, blank=False):
-        return (BlankPlanner if blank else Planner)(
+    def plan(self, spec=None):
+        return Planner(
             self.p4, self.config, spec or self.spec
         ).build()
 
@@ -120,38 +117,6 @@ class RuleFixture(unittest.TestCase):
             ]
         )
 
-    def history(self):
-        self.p4.__dict__.pop("read_file", None)
-        self.p4.__class__ = HistoryP4
-        self.p4.history = {(p, v[0]): v[1] for p, v in self.p4.data.items()}
-        self.p4.reads = []
-        self.p4.unreadable = set()
-        self.p4.descriptions = {
-            "100": {
-                "number": "100",
-                "status": "submitted",
-                "user": "author",
-                "client": "other",
-                "description": "Camera changes",
-            }
-        }
-        self.p4.change_files = {"100": []}
-        self.p4.shelves = {}
-        self.p4.shelf_content = {}
-        self.p4.states = {}
-
-    def submit(self, name, after):
-        path = self.path("new", name)
-        old = self.p4.data[path]
-        rev = old[0] + 1
-        self.p4.history[path, rev] = after
-        self.p4.data[path] = (rev, after, old[2])
-        self.p4.change_files["100"].append(
-            {"path": path, "revision": rev, "type": old[2], "action": "edit"}
-        )
-
-    def compare(self):
-        return compare_changelist(self.p4, self.config, "100", catalog=self.spec)
 
 
 class GenericWorkflowTests(RuleFixture):
@@ -200,102 +165,6 @@ class GenericWorkflowTests(RuleFixture):
             [c for c in again["checks"] if c["status"] in ("review", "blocked")]
         )
 
-    def test_blank_reads_reference_only_and_retains_removal_requirements(self):
-        plan = self.plan(blank=True)
-        self.assertFalse([c for c in plan["checks"] if c["status"] == "blocked"])
-        self.assertFalse([p for p in self.reads if "/new/" in p])
-        self.assertEqual(
-            "absent",
-            next(r for r in plan["requirements"] if r["rule"] == "remove.legacy")[
-                "desired"
-            ],
-        )
-        self.assertFalse(self.p4.calls)
-
-    def test_comparison_removals_do_not_hide_unrelated_removed_lines(self):
-        self.history()
-        self.submit("legacy.conf", b"")
-        result = next(
-            f for f in self.compare()["files"] if f["filename"] == "legacy.conf"
-        )
-        self.assertEqual(1, len(result["matched"]))
-        self.assertTrue(any(u["text"] == "other.legacy=keep" for u in result["extra"]))
-        self.assertFalse(
-            any(u["text"] == "camera.legacy=true" for u in result["extra"])
-        )
-
-    def test_required_absence_present_at_head_is_missing(self):
-        self.history()
-        report = self.compare()
-        item = next(f for f in report["files"] if f["filename"] == "legacy.conf")
-        self.assertEqual("absent", item["missing"][0]["desired"])
-        self.assertIn("Required removal is not satisfied", comparison_summary(report))
-        self.assertFalse(self.p4.calls)
-
-    def test_required_absence_already_clean_is_satisfied(self):
-        self.put("new", "legacy.conf", "other.legacy=keep\n")
-        self.history()
-        item = next(
-            f for f in self.compare()["files"] if f["filename"] == "legacy.conf"
-        )
-        self.assertFalse(item["missing"])
-        self.assertEqual("absent", item["already_present"][0]["desired"])
-
-    def test_latest_xml_minimum_version_and_json_preserved_values(self):
-        self.put(
-            "new",
-            "devices.xml",
-            '<devices><device name="front"><version>2.9</version><driver>camera</driver></device></devices>',
-        )
-        self.put(
-            "new",
-            "settings.json",
-            '{"capture":{"mode":"custom","fps":30},"formats":[]}',
-        )
-        self.history()
-        report = self.compare()
-        for name in ("devices.xml", "settings.json"):
-            item = next(f for f in report["files"] if f["filename"] == name)
-            self.assertFalse(item["missing"], item)
-            self.assertTrue(
-                any(u.get("semantic_match") for u in item["already_present"])
-            )
-        self.assertIn("minimum versions", comparison_summary(report))
-
-    def test_xml_one_good_one_missing_identity_keeps_precise_results(self):
-        self.spec["rules"][3]["steps"][0]["select"]["names"] = ["front", "unrelated"]
-        self.put(
-            "old",
-            "devices.xml",
-            '<devices><device name="front"><version>2.1</version><driver>camera</driver></device><device name="unrelated"><version>1</version><driver>other</driver></device></devices>',
-        )
-        self.put(
-            "new",
-            "devices.xml",
-            '<devices><device name="front"><version>3.0</version><driver>camera</driver></device></devices>',
-        )
-        self.history()
-        item = next(
-            f for f in self.compare()["files"] if f["filename"] == "devices.xml"
-        )
-        self.assertTrue(item["missing"])
-        self.assertTrue(all("unrelated" in u["text"] for u in item["missing"]))
-        self.assertTrue(any("front" in u["text"] for u in item["already_present"]))
-
-    def test_latest_init_command_anywhere_uses_declared_policy(self):
-        self.put(
-            "new",
-            "init.rc",
-            "on boot\n    mkdir /data/vendor/camera 0770 camera system\n",
-        )
-        self.history()
-        item = next(f for f in self.compare()["files"] if f["filename"] == "init.rc")
-        self.assertFalse(item["missing"])
-        self.assertTrue(item["already_present"])
-        self.spec["files"]["new.startup"]["comparison"]["latest_scope"] = "context"
-        item = next(f for f in self.compare()["files"] if f["filename"] == "init.rc")
-        self.assertTrue(item["missing"])
-
     def test_failed_later_step_rolls_back_entire_rule(self):
         self.spec["rules"] = [
             {
@@ -314,7 +183,7 @@ class GenericWorkflowTests(RuleFixture):
         plan = self.plan()
         self.assertEqual("blocked", plan["checks"][0]["status"])
         self.assertFalse(plan["changes"])
-        self.assertFalse(plan["requirements"])
+        self.assertFalse(plan["previews"])
 
     def test_later_step_restoring_original_cancels_proposal(self):
         self.spec["rules"] = [
@@ -406,17 +275,6 @@ class GenericWorkflowTests(RuleFixture):
             ],
         )
 
-    def test_rules_file_change_invalidates_existing_preview(self):
-        plan = self.plan()
-        self.history()
-        self.spec["rules"][0]["steps"][0]["select"]["assignment_patterns"] = ["^OTHER_"]
-        with self.assertRaisesRegex(ValueError, "(?i)rules|catalog|rule"):
-            compare_changelist(
-                self.p4, self.config, "100", catalog=self.spec, preview_plan=plan
-            )
-
-
-class GrammarTests(RuleFixture):
     def test_comment_selection_on_all_make_copy_ops_is_json_configurable(self):
         for op, selector in (
             ("make.ensure", {"assignment_names": ["CAMERA_ENABLED"]}),
@@ -540,15 +398,6 @@ class GrammarTests(RuleFixture):
         self.spec["lookups"] = {"data": {"a": {"var": "ordinary-json-key"}}}
         self.assertIn(b"var := ordinary-setting", self.after(self.plan(), "board.mk"))
 
-    def test_saved_relative_catalog_path(self):
-        (self.root / "rules.json").write_text(json.dumps(self.spec))
-        (self.root / "inputs.json").write_text(
-            json.dumps({**self.config, "rules_file": "rules.json"})
-        )
-        config = load(self.root / "inputs.json")
-        self.assertEqual(str(self.root / "rules.json"), config["rules_file"])
-        self.assertEqual("camera-example", Planner(self.p4, config).build()["rules_id"])
-
     def test_three_valued_conditions_short_circuit(self):
         spec = copy.deepcopy(self.spec)
         spec["derive"]["unknown"] = {"value": {"template": "${missing}"}}
@@ -669,30 +518,16 @@ class PrimitiveTests(unittest.TestCase):
 
 class PreservationTests(unittest.TestCase):
     def test_slsi_proposed_file_bytes_match_pre_refactor_baseline(self):
-        from bt_delta.demo import fixture
+        from fake_perforce import fixture
         from bt_delta.planner import digest
 
         expected = json.loads((ROOT / "tests/fixtures/slsi-v1-output.json").read_text())
         with tempfile.TemporaryDirectory() as directory:
-            for name, cls in [("normal", Planner), ("blank", BlankPlanner)]:
-                with self.subTest(mode=name):
-                    p4, config = fixture(directory)
-                    config["check_csc_features"] = True
-                    plan = cls(p4, config).build()
-                    actual = {
-                        c["path"]: digest(base64.b64decode(c["after"]))
-                        for c in plan["changes"]
-                    }
-                    self.assertEqual(expected[name], actual)
-
-    def test_cli_validates_file_without_perforce(self):
-        from bt_delta.cli import main
-        import contextlib, io
-
-        with patch(
-            "bt_delta.cli.P4CLI", side_effect=AssertionError("No P4 during validation")
-        ), contextlib.redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(
-                0, main(["validate-rules", str(ROOT / "examples/camera-rules.json")])
-            )
-        self.assertIn("camera-example", output.getvalue())
+            p4, config = fixture(directory)
+            config["check_csc_features"] = True
+            plan = Planner(p4, config).build()
+            actual = {
+                c["path"]: digest(base64.b64decode(c["after"]))
+                for c in plan["changes"]
+            }
+            self.assertEqual(expected["normal"], actual)

@@ -11,10 +11,8 @@ Python supplies reusable abilities such as reading Make assignments or finding X
 | File | What you put in it |
 | --- | --- |
 | `slsi.json` or a different rules pack | What to find, what to check and what edits to propose |
-| `slsi.comparison.json` or another companion | How to compare suggestions with developer changelists and latest files |
-| Saved inputs JSON | Your actual template names, model, Perforce connection and optional changelist numbers |
+| Saved inputs JSON | Your actual template names, model, Perforce connection and optional CSC paths |
 | `rules-v2.schema.json` | The allowed structure of a rules pack |
-| `comparison-v1.schema.json` | The allowed structure of a comparison configuration |
 
 For example, the rules pack declares that a current template input is needed. Your saved inputs supply its actual name.
 
@@ -38,7 +36,6 @@ The spreadsheet records the original checklist and provides source labels. Durin
 | `files` | Which files or folders should it locate? |
 | `rules` | What work should it perform on those files? |
 | `report` | What report title and pending-changelist description should it use? |
-| `comparison_file` | Where is this pack's comparison configuration? |
 
 `schema_version`, `id`, `title`, `inputs`, `sources`, `files` and `rules` are required sections. Other sections are added when needed.
 
@@ -302,44 +299,7 @@ For XML, `identity` answers “which element is this?” and `fields` answers �
 
 Available choices depend on the operation. Copy-if-missing preserves an existing differing file and reports it for review. XML differences default to review. Make scalar differences normally propose replacement unless configured otherwise.
 
-## 12. The separate comparison configuration
-
-The rules pack links to its companion using `comparison_file`, for example `slsi.comparison.json`. A relative filename is resolved from the rules file's directory.
-
-The companion contains:
-
-| Component | Purpose |
-| --- | --- |
-| `schema_version` | Comparison format version, currently `1` |
-| `rules_id` | Must match the main rules pack's `id` |
-| `files` | Comparison policies keyed by the same file IDs used in the rules pack |
-| `exclude` | Filename/path exclusions, optionally controlled by `when` with a `reason` |
-
-Each per-file policy can contain:
-
-| Setting | Simple meaning |
-| --- | --- |
-| `include: false` | Leave this file out of changelist comparison |
-| `list_variables` | Compare these Make variables member by member |
-| `latest_scope: "file"` | Accept an init command found anywhere in the latest file |
-| `latest_scope: "context"` | Require matching init context; the default |
-| `xml_identity` | Fields that identify corresponding XML elements during comparison |
-| `mode: "requirements"` | For XML/JSON latest checks, use declared field constraints/merge rules |
-| `mode: "reference"` | Compare preview content; the default |
-
-For example, `list_variables: ["PRODUCT_PACKAGES"]` means:
-
-```make
-PRODUCT_PACKAGES += BluetoothAgent libbt-vendor
-```
-
-Treat `BluetoothAgent` and `libbt-vendor` as separate comparison items. `PRODUCT_PACKAGES` is the variable name; the two names on the right are its members. The planning rule's selector decides which members should be proposed.
-
-Comparison starts from the empty-file suggestions. It checks selected CL edits, then checks latest file content for uncovered suggestions before reporting them missing. An unreadable latest file produces an error. Different depot paths remain distinct.
-
-Saved-input `comparison.changelists` and `comparison.source` still hold the run's CL numbers and content-source option. They are separate from these per-file policies.
-
-## 13. `report`, review and saved outputs
+## 12. `report`, review and saved outputs
 
 `report.title` controls the report title. `report.changelist` supplies the pending-changelist description, with derived-value placeholders where needed.
 
@@ -354,19 +314,17 @@ The results mean:
 | SKIPPED | The rule/content is inapplicable or optional and absent |
 | MANUAL | A declared human/build/device check remains |
 
-The review screen shows statuses, reference/current filenames and proposed edits. Checkboxes select which edits to include. Full reasons are saved in `plan.txt`; the exact plan is saved in `plan.json`. Empty previews, comparison reports and runtime logs are saved separately.
 
-## 14. What happens when you click the buttons?
+## 13. What happens when you click the buttons?
 
-**Generate plan:** validate both configurations and inputs → resolve sources and required values → check preconditions → execute applicable rules → save the proposed plan → review/select edits → approve → apply exact selected bytes to a pending CL.
+**Generate plan:** validate the rules and inputs → resolve sources and required values → check preconditions → execute applicable rules → save the proposed plan → review/select edits → approve → apply exact selected bytes to a pending CL.
 
 Planning reads files and prepares proposed changes. Applying is a separate action. The tool rechecks revisions/workspace state before writing. It does not automatically submit or shelve the pending CL.
 
 Rules run in declared order as dependencies allow; steps run in order. Later operations see earlier proposed edits. A failed rule rolls back its own proposed changes while independent rules can continue.
 
-**Check checklist differences:** generate fresh empty-file suggestions → compare with selected changelists → check latest content for uncovered suggestions → save the comparison report. This action runs independently of Generate plan.
 
-## 15. Where to start when changing a pack
+## 14. Where to start when changing a pack
 
 | You want to change… | Edit… |
 | --- | --- |
@@ -378,13 +336,4 @@ Rules run in declared order as dependencies allow; steps run in order. Later ope
 | A searched path or folder | `files.routes` |
 | A flag/package/XML selection or proposed edit | `rules.steps` |
 | Behavior when something is missing/different | The step's `policy` |
-| CL comparison matching/exclusions | The companion comparison JSON |
 | Report title or pending-CL description | `report` |
-
-Validate your changes with:
-
-```sh
-python main.py validate-rules checklist/slsi.json
-```
-
-That validates the linked comparison file too. The detailed field contract is in [rules.md](rules.md); working examples are [camera-rules.json](../examples/camera-rules.json) and [its comparison companion](../examples/camera-rules.comparison.json).

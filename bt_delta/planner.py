@@ -12,9 +12,9 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .spec import load_spec, validate_spec, rule_source, get_value, set_value
-from .expressions import Values, Unresolved
-from .operations import (
+from .rules.spec import load_spec, validate_spec, rule_source, get_value, set_value
+from .rules.expressions import Values, Unresolved
+from .content.operations import (
     select_actions,
     apply_actions,
     remove_content,
@@ -24,17 +24,12 @@ from .operations import (
     xml_field,
     selected_make_keys,
 )
-from .json_ops import merge_missing, json_object
+from .content.json_ops import merge_missing, json_object
 from .config import validate
 
 from .resolver import DiscoveryMiss, Resolver, relative_for
 from .diagnostics import emit
-from .transforms import TransformError, transform
-from .reference import (
-    apply_reference_action,
-    augment_actions_from_reference,
-    copy_make_settings,
-)
+from .content.transforms import TransformError, transform
 from .perforce import MappingError, PerforceTimeout, parse_view
 
 
@@ -75,7 +70,7 @@ class RuleOutcome(Exception):
 
 
 class Planner:
-    def __init__(self, p4, config, catalog=None, *, blank=False):
+    def __init__(self, p4, config, catalog=None):
         self.p4 = p4
         self.run_id = uuid.uuid4().hex[:8]
         self.catalog = (
@@ -83,9 +78,8 @@ class Planner:
         )
         self.config = validate(config, self.catalog)
         self.input_config = json.loads(json.dumps(self.config))
-        self.blank = blank
         self.snapshots, self.edits = {}, {}
-        self.results, self.previews, self.requirements, self.rule_paths = [], [], [], []
+        self.results, self.previews, self.rule_paths = [], [], []
         self.evidence = {}
         self.values = Values(
             self.catalog, self.config, read=self.optional_file, log=self.log
@@ -319,11 +313,11 @@ class Planner:
 
     def build(self):
         self.log(
-            f"START {'empty-file preview' if self.blank else 'normal plan'}: rules={self.catalog['id']}; workspace={self.config['perforce']['client']}"
+            f"START normal plan: rules={self.catalog['id']}; workspace={self.config['perforce']['client']}"
         )
         plan = {
             "schema_version": 1,
-            "mode": "comparison" if self.blank else "live",
+            "mode": "live",
             "run_id": self.run_id,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "catalog_sha256": digest(canonical(self.catalog)),
@@ -362,9 +356,8 @@ class Planner:
                 rule = dict(ready, source=rule_source(ready))
                 self.rule_paths = []
                 previous = json.loads(json.dumps(self.edits))
-                npreviews, nrequirements, nresults = (
+                npreviews, nresults = (
                     len(self.previews),
-                    len(self.requirements),
                     len(self.results),
                 )
                 self.log(f"RULE START {rule['id']}: {rule['title']}")
@@ -419,7 +412,6 @@ class Planner:
                 except Exception as exc:
                     self.edits = previous
                     del self.previews[npreviews:]
-                    del self.requirements[nrequirements:]
                     del self.results[nresults:]
                     if isinstance(exc, RuleOutcome):
                         status, message = exc.status, exc.message
@@ -450,10 +442,6 @@ class Planner:
                         )
                         break
                 completed[rule["id"]] = status
-        exclusions = []
-        for item in self.catalog.get("comparison", {}).get("exclude", []):
-            if self.values.condition(item.get("when", True)):
-                exclusions.append({k: v for k, v in item.items() if k != "when"})
         try:
             description = self.values.template(
                 self.catalog.get("report", {}).get("changelist", self.catalog["title"])
@@ -479,22 +467,16 @@ class Planner:
             snapshots=list(self.snapshots.values()),
             changes=list(self.edits.values()),
             previews=self.previews,
-            requirements=self.requirements,
-            comparison_exclusions=exclusions,
             changelist_description=description,
             variables=self.values.cache,
         )
         plan = seal(plan)
-        if self.blank:
-            from .blank import plan_from_previews
-
-            plan = plan_from_previews(plan)
         self.log(
-            f"END {'empty-file preview' if self.blank else 'normal plan'}: {len(self.results)} checks; {len(plan['changes'])} file(s)."
+            f"END normal plan: {len(self.results)} checks; {len(plan['changes'])} file(s)."
         )
         return plan
 
-    def requirement(
+    def record_preview(
         self,
         rule,
         file_id,
@@ -503,26 +485,8 @@ class Planner:
         preview="",
         reference=None,
         desired="present",
-        selector=None,
-        step=None,
     ):
         file = self.catalog["files"][file_id]
-        item = {
-            "rule": rule["id"],
-            "target_path": path,
-            "file_id": file_id,
-            "format": file["format"],
-            "desired": desired,
-            "comparison": file.get("comparison", {}),
-            "source": rule["source"],
-            "reference_path": reference,
-            "preview": preview if isinstance(preview, str) else None,
-        }
-        if selector is not None:
-            item["selector"] = selector
-        if step is not None:
-            item["step"] = step
-        self.requirements.append(item)
         self.preview(
             rule,
             path,
@@ -536,12 +500,8 @@ class Planner:
         )
         self.previews[-1].update(
             format=file["format"],
-            comparison=file.get("comparison", {}),
             desired=desired,
-            requirement=item,
         )
-        # Aggregate a rule's present snippets for the review/blank preview. Requirements
-        # remain separate, so each operation retains its own comparison semantics.
         latest = self.previews[-1]
         earlier = next(
             (
@@ -565,8 +525,6 @@ class Planner:
             self.previews.pop()
 
     def _write(self, path, text, rule, encoding="utf-8", *, file_type=None):
-        if self.blank:
-            return True
         return self.propose(
             path,
             text.encode(encoding) if isinstance(text, str) else text,
@@ -575,8 +533,6 @@ class Planner:
         )
 
     def _text(self, path, *, create=False):
-        if self.blank:
-            return "", "utf-8"
         before = self.snapshot(path, optional=create)
         raw = base64.b64decode(
             self.edits.get(path, before).get("after", before["content"])
@@ -680,15 +636,14 @@ class Planner:
                 self.rule_paths.extend([src, dst])
                 snap = self.snapshot(src)
                 content = base64.b64decode(snap["content"])
-                self.requirement(rule, target_id, dst, preview=content, reference=src)
-                if not self.blank:
-                    before = self.snapshot(dst, optional=True)
-                    if before["revision"] is not None:
-                        if before["sha256"] != snap["sha256"]:
-                            notes.append(
-                                "Current file differs from reference; existing file is preserved."
-                            )
-                        continue
+                self.record_preview(rule, target_id, dst, preview=content, reference=src)
+                before = self.snapshot(dst, optional=True)
+                if before["revision"] is not None:
+                    if before["sha256"] != snap["sha256"]:
+                        notes.append(
+                            "Current file differs from reference; existing file is preserved."
+                        )
+                    continue
                 changed |= self._write(dst, content, rule, file_type=snap["type"])
             return ("review" if notes else "change" if changed else "pass"), (
                 "\n".join(notes)
@@ -714,7 +669,7 @@ class Planner:
                 "skip",
             )
         create = (
-            self.blank or step.get("policy", {}).get("on_target_missing") == "create"
+            step.get("policy", {}).get("on_target_missing") == "create"
         )
         try:
             path = self._file(target_id, absent=create)
@@ -733,8 +688,8 @@ class Planner:
                     after = after[: item["start"]] + after[item["end"] :]
             else:
                 after = remove_content(text, select, make=op == "make.remove")
-            self.requirement(
-                rule, target_id, path, desired="absent", selector=select, step=step
+            self.record_preview(
+                rule, target_id, path, desired="absent"
             )
             changed = self._write(path, after, rule, encoding)
             return ("change" if changed else "pass"), (
@@ -745,13 +700,8 @@ class Planner:
         if op in ("xml.verify", "xml.ensure"):
             spec_step = dict(step, select=select)
             xml_reference = literal if literal is not None else reference
-            if self.blank and op == "xml.verify":
-                return (
-                    "manual",
-                    "Verification-only rule; contributes no blank-file content.",
-                )
             if not text:
-                if not step.get("root") and not self.blank:
+                if not step.get("root"):
                     raise ValueError(
                         "Creating an XML document requires an explicit root"
                     )
@@ -769,13 +719,12 @@ class Planner:
                     "skip",
                 )
             if op == "xml.ensure":
-                self.requirement(
+                self.record_preview(
                     rule,
                     target_id,
                     path,
                     preview=preview,
                     reference=source_path,
-                    step=spec_step,
                 )
             changed = (
                 self._write(path, after, rule, encoding)
@@ -792,13 +741,12 @@ class Planner:
                 source, json_object(text) if text.strip() else {}
             )
             rendered = json.dumps(after, indent=2, ensure_ascii=False) + "\n"
-            self.requirement(
+            self.record_preview(
                 rule,
                 target_id,
                 path,
                 preview=reference,
                 reference=source_path,
-                step=step,
             )
             changed = self._write(
                 path, rendered if added or not text.strip() else text, rule, encoding
@@ -852,8 +800,8 @@ class Planner:
                 self.presence_report(rule, path, review_notes=notes)(notice)
 
         after = apply_actions(text, actions, report)
-        self.requirement(
-            rule, target_id, path, preview=empty, reference=source_path, step=step
+        self.record_preview(
+            rule, target_id, path, preview=empty, reference=source_path
         )
         changed = self._write(path, after, rule, encoding)
         if step.get("policy", {}).get("report_current_only") and op == "make.values":
@@ -946,8 +894,6 @@ class Planner:
         related = step.get("related", {})
         eligible = []
         for role in ("reference", "current"):
-            if role == "current" and self.blank:
-                continue
             if role not in related:
                 continue
             file_id = related[role]
@@ -968,7 +914,7 @@ class Planner:
             if related.get("snapshot"):
                 for path in eligible:
                     self.snapshot(path)
-        dst = self._file(target_id, absent=self.blank)
+        dst = self._file(target_id)
         text, encoding = self._text(dst)
         identity = definition["identity"]
         found = [
@@ -1003,7 +949,7 @@ class Planner:
                 + replacement
                 + "\n"
             )
-        self.requirement(
+        self.record_preview(
             rule, target_id, dst, preview=selected["text"] + "\n", reference=src
         )
         self.previews[-1]["note"] += " Files verified: " + ", ".join(
@@ -1081,9 +1027,9 @@ class Planner:
             snap = self.snapshot(src)
             content = base64.b64decode(snap["content"])
             reference_json = json_object(decode(content)[0])
-            self.requirement(rule, target_id, dst, preview=content, reference=src)
-            before = None if self.blank else self.snapshot(dst, optional=True)
-            if self.blank or before["revision"] is None:
+            self.record_preview(rule, target_id, dst, preview=content, reference=src)
+            before = self.snapshot(dst, optional=True)
+            if before["revision"] is None:
                 changed |= self._write(dst, content, rule, file_type=snap["type"])
             else:
                 text, encoding = self._text(dst)
@@ -1150,10 +1096,7 @@ def summary(plan):
         f"Source: {plan['source']}",
         f"Files to change: {len(plan['changes'])}; checks: {counts}",
         (
-            "Inspection-only comparison plan; cannot be approved or applied. Basis: "
-            + plan.get("comparison_basis", "")
-            if plan["mode"] == "comparison"
-            else "Approval applies only to these exact changes. BLOCKED checks stay untouched and are reported after apply. Creates a pending changelist; never shelves or submits."
+            "Approval applies only to these exact changes. BLOCKED checks stay untouched and are reported after apply. Creates a pending changelist; never shelves or submits."
         ),
         "",
     ]

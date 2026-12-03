@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from bt_delta.demo import fixture
+from fake_perforce import fixture
 from bt_delta.executor import ApprovalError, ExecutionError, execute
 from bt_delta.planner import Planner, digest, seal, summary, verify_seal
 from bt_delta.selection import ReviewSelection
@@ -23,7 +23,7 @@ def plan_for_bytes(before, after, format="make", file_type="text", revision=1):
         "after": base64.b64encode(after).decode(), "after_sha256": digest(after),
         "diff": "", "rules": ["settings"], "sources": ["Test!A1"],
     }
-    return seal({"mode": "live", "changes": [change], "requirements": [{"target_path": path, "format": format}]})
+    return seal({"mode": "live", "changes": [change], "previews": [{"target_path": path, "format": format}]})
 
 
 def selected_bytes(selection, ids):

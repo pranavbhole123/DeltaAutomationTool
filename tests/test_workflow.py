@@ -7,14 +7,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from bt_delta.config import ConfigError, parse_details, validate
-from bt_delta.demo import fixture, demo_plan
+from bt_delta.config import ConfigError, validate
+from fake_perforce import fixture
 from bt_delta.executor import ApprovalError, ExecutionError, execute, local_bytes
 from bt_delta.planner import Planner, preview_summary, save_plan, seal, summary, verify_seal
 from bt_delta.resolver import relative_for
 from bt_delta.perforce import parse_view
 from bt_delta.perforce import PerforceTimeout
-from bt_delta.transforms import TransformError, transform
+from bt_delta.content.transforms import TransformError, transform
 
 
 class WorkflowTests(unittest.TestCase):
@@ -35,7 +35,6 @@ class WorkflowTests(unittest.TestCase):
                        journal_path=self.root / "execution.json", **kwargs)
 
     def test_csc_checks_default_off_without_discovery_reads_or_previews(self):
-        from bt_delta.blank import BlankPlanner
         self.config.pop("check_csc_features")
         for role in ("current", "reference"):
             self.config[role].pop("csc_path")
@@ -50,15 +49,14 @@ class WorkflowTests(unittest.TestCase):
             return original_read(path, revision)
 
         with patch.object(self.p4, "files", side_effect=files), patch.object(self.p4, "read_file", side_effect=read):
-            for builder in (Planner, BlankPlanner):
-                plan = builder(self.p4, self.config).build()
-                self.assertFalse(plan["config"]["check_csc_features"])
-                self.assertFalse(any("csc.features" in item["rules"] for item in plan["changes"]))
-                self.assertFalse(any(item["rule"] == "csc.features" for item in plan["previews"]))
-                check = next(item for item in plan["checks"] if item["rule"] == "csc.features")
-                self.assertEqual("skipped", check["status"])
-                self.assertIn("disabled", check["message"])
-                self.assertFalse(any(item["status"] == "blocked" for item in plan["checks"]))
+            plan = Planner(self.p4, self.config).build()
+            self.assertFalse(plan["config"]["check_csc_features"])
+            self.assertFalse(any("csc.features" in item["rules"] for item in plan["changes"]))
+            self.assertFalse(any(item["rule"] == "csc.features" for item in plan["previews"]))
+            check = next(item for item in plan["checks"] if item["rule"] == "csc.features")
+            self.assertEqual("skipped", check["status"])
+            self.assertIn("disabled", check["message"])
+            self.assertFalse(any(item["status"] == "blocked" for item in plan["checks"]))
 
     def test_csc_option_requires_boolean_and_paths_only_when_enabled(self):
         for value in ("false", "true", 0, 1, None):
@@ -69,14 +67,6 @@ class WorkflowTests(unittest.TestCase):
             validate(self.config)
         self.config["check_csc_features"] = False
         self.assertFalse(validate(self.config)["check_csc_features"])
-
-    def test_user_pasted_input_format(self):
-        data = parse_details("C OS:\nSystem Template - CUR_SYS\nVendor template - CUR_VENDOR\nCSC path - //COOSA_CSC/a/\n\nReference 8.5 details\nSystem Template - REF_SYS\nVendor template - REF_VENDOR\nCSC path - //BENI_CSC/a/\nCP template : CP")
-        self.assertEqual(data["current"]["system_template"], "CUR_SYS")
-        self.assertEqual(data["reference"]["vendor_template"], "REF_VENDOR")
-        self.assertNotIn("cp_template", data)
-        with self.assertRaises(ConfigError):
-            parse_details("System Template - NO_SECTION")
 
     def test_actual_coosa_beni_mapping_shapes_resolve(self):
         plan = self.build()
@@ -108,14 +98,6 @@ class WorkflowTests(unittest.TestCase):
         folder = self.root / "preview-report"
         save_plan(plan, folder)
         self.assertEqual((folder / "empty-file-previews.txt").read_text(), rendered)
-
-    def test_legacy_cp_input_is_ignored_without_lookup(self):
-        self.config["cp_template"] = "NONEXISTENT_CP"
-        plan = self.build()
-        self.assertNotIn("cp_template", plan["config"])
-        self.assertNotIn("cp", plan["templates"])
-        self.assertFalse(any(c["rule"] == "cp.context" for c in plan["checks"]))
-        self.assertTrue(any(c["rule"] == "vendor.firmware" and c["status"] == "pass" for c in plan["checks"]))
 
     def test_approval_and_review_required_before_any_mutation(self):
         plan = self.build()
@@ -191,8 +173,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse(any(c[0] == "revert" for c in self.p4.calls))
 
     def test_blocked_plan_requires_acknowledgement_then_applies_other_changes(self):
-        self.config["hcf_variant"] = "unknown_variant"
-        self.config["products"] = []
+        path = next(p for p in self.p4.data if "BENI" in p and p.endswith("/bluetooth.mk"))
+        rev, content, kind = self.p4.data[path]
+        self.p4.data[path] = rev, content + content, kind
         plan = Planner(self.p4, self.config).build()
         self.assertTrue(any(c["status"] == "blocked" and c["rule"] == "vendor.hcf" for c in plan["checks"]))
         with self.assertRaises(ApprovalError):
@@ -387,7 +370,6 @@ class WorkflowTests(unittest.TestCase):
                          {"carriers":[{"name":"A"},{"name":"B"}],"NewArray":[1,2]})
 
     def test_carrier_discovery_ignores_other_filenames_in_normal_and_blank_plans(self):
-        from bt_delta.blank import BlankPlanner
         root = "//BENI_CSC/m36x/OTHER/REGION/system/"
         ignored = ("customer_carrier_feature.json", "customer_carrier_feature_plan.json",
                    "custom_carrier_feature_plan.json", "customer_carrier_feature_plan.josn",
@@ -396,15 +378,14 @@ class WorkflowTests(unittest.TestCase):
         for filename in ignored:
             # Invalid content catches accidental discovery and attempted parsing.
             self.p4.data[root + filename] = (1, b"\x00\xffnot JSON", "binary")
-        for plan in (self.build(), BlankPlanner(self.p4, self.config).build()):
-            self.assertFalse(any(check["status"] == "blocked" for check in plan["checks"]))
-            paths = [item["path"] for item in plan["changes"] if "csc.features" in item["rules"]]
-            self.assertTrue(all(path.endswith("/customer_carrier_feature_plain.json") for path in paths))
-            self.assertFalse(any(filename in path for path in paths for filename in ignored))
-            self.assertFalse(any(snapshot["path"] == root + filename for snapshot in plan["snapshots"] for filename in ignored))
+        plan = self.build()
+        self.assertFalse(any(check["status"] == "blocked" for check in plan["checks"]))
+        paths = [item["path"] for item in plan["changes"] if "csc.features" in item["rules"]]
+        self.assertTrue(all(path.endswith("/customer_carrier_feature_plain.json") for path in paths))
+        self.assertFalse(any(filename in path for path in paths for filename in ignored))
+        self.assertFalse(any(snapshot["path"] == root + filename for snapshot in plan["snapshots"] for filename in ignored))
 
     def test_missing_reference_plain_json_reports_all_files_without_reading_binary(self):
-        from bt_delta.blank import BlankPlanner
         self.config["reference"]["csc_path"] = "//BENI_CSC/Strawberry/EXYNOS/m36x"
         self.config["current"]["csc_path"] = "//COOSA_CSC/Strawberry/EXYNOS/m36x"
         relative = "OMC/ODM/INS/system/customer_carrier_feature_plain.json"
@@ -433,46 +414,37 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(json.loads(base64.b64decode(changes[dst]["after"])),
                          {"Existing":True,"CurrentOnly":1,"Missing":True})
         self.assertEqual([path for path in changes if "CSC" in path], [dst])
-        blank = BlankPlanner(self.p4, self.config).build()
-        self.assertFalse(any(check["status"] == "blocked" for check in blank["checks"]))
-        self.assertEqual({change["path"] for change in blank["changes"] if "csc.features" in change["rules"]},
-                         {dst})
-        for result in (plan, blank):
-            skipped_checks = [check for check in result["checks"] if check["rule"] == "csc.features" and check["status"] == "skipped"]
-            self.assertEqual(len(skipped_checks), 1)
-            skipped = skipped_checks[0]
-            self.assertEqual(set(skipped["paths"]), {skipped_directory, *ignored_paths})
-            self.assertIn("No customer_carrier_feature_plain.json", skipped["message"])
-            for path in ignored_paths:
-                self.assertIn(path.rsplit("/", 1)[-1] + " (" + self.p4.data[path][2] + ")", skipped["message"])
+        skipped_checks = [check for check in plan["checks"] if check["rule"] == "csc.features" and check["status"] == "skipped"]
+        self.assertEqual(len(skipped_checks), 1)
+        skipped = skipped_checks[0]
+        self.assertEqual(set(skipped["paths"]), {skipped_directory, *ignored_paths})
+        self.assertIn("No customer_carrier_feature_plain.json", skipped["message"])
+        for path in ignored_paths:
+            self.assertIn(path.rsplit("/", 1)[-1] + " (" + self.p4.data[path][2] + ")", skipped["message"])
         self.execute(plan)
         self.assertTrue(Path(self.p4.where(dst)).exists())
         target_skipped = skipped_directory.replace("BENI_CSC", "COOSA_CSC")
         self.assertFalse(Path(self.p4.where(target_skipped)).exists())
 
     def test_empty_carrier_discovery_reports_path_and_filter_failures_separately(self):
-        from bt_delta.blank import BlankPlanner
         reference_root = "//BENI_CSC/m36x"
         for path in list(self.p4.data):
             if path.startswith(reference_root + "/"):
                 del self.p4.data[path]
-        for planner in (Planner, BlankPlanner):
-            plan = planner(self.p4, self.config).build()
-            check = next(check for check in plan["checks"] if check["rule"] == "csc.features" and check["status"] == "review")
-            self.assertIn("Perforce returned no files for " + reference_root + "/...", check["message"])
-            self.assertIn("casing", check["message"])
+        plan = Planner(self.p4, self.config).build()
+        check = next(check for check in plan["checks"] if check["rule"] == "csc.features" and check["status"] == "review")
+        self.assertIn("Perforce returned no files for " + reference_root + "/...", check["message"])
+        self.assertIn("casing", check["message"])
         path = reference_root + "/OMC/ODM/INS/system/carrier_settings.json"
         self.p4.data[path] = (1, b'{}', "text")
-        for planner in (Planner, BlankPlanner):
-            plan = planner(self.p4, self.config).build()
-            check = next(check for check in plan["checks"] if check["rule"] == "csc.features" and check["status"] == "review")
-            self.assertIn("returned 1 files", check["message"])
-            self.assertIn("none matched the exact filename customer_carrier_feature_plain.json", check["message"])
-            skipped = next(check for check in plan["checks"] if check["rule"] == "csc.features" and check["status"] == "skipped")
-            self.assertIn(path, skipped["paths"])
+        plan = Planner(self.p4, self.config).build()
+        check = next(check for check in plan["checks"] if check["rule"] == "csc.features" and check["status"] == "review")
+        self.assertIn("returned 1 files", check["message"])
+        self.assertIn("none matched the exact filename customer_carrier_feature_plain.json", check["message"])
+        skipped = next(check for check in plan["checks"] if check["rule"] == "csc.features" and check["status"] == "skipped")
+        self.assertIn(path, skipped["paths"])
 
     def test_kyc_binary_is_found_and_reported_in_live_log_and_saved_report(self):
-        from bt_delta.blank import BlankPlanner
         from bt_delta.planner import summary
         reference_root = "//Beni_csc/strawberry/exynos/m36x"
         self.config["reference"]["csc_path"] = reference_root
@@ -486,19 +458,17 @@ class WorkflowTests(unittest.TestCase):
             self.assertNotEqual(file, path, "The binary must only be discovered, never read")
             return original_read(file, revision)
         self.p4.read_file = never_read_binary
-        for planner in (Planner, BlankPlanner):
-            messages.clear()
-            plan = planner(self.p4, self.config).build()
-            self.assertFalse(any(check["status"] == "blocked" for check in plan["checks"]))
-            self.assertFalse(any("csc.features" in item["rules"] for item in plan["changes"]))
-            self.assertTrue(any(f"CSC file found and skipped: {path} (binary)" in message for message in messages))
-            rendered = summary(plan)
-            self.assertIn(path, rendered)
-            self.assertIn("customer_carrier_feature.json (binary)", rendered)
-            self.assertIn("No customer_carrier_feature_plain.json", rendered)
+        messages.clear()
+        plan = Planner(self.p4, self.config).build()
+        self.assertFalse(any(check["status"] == "blocked" for check in plan["checks"]))
+        self.assertFalse(any("csc.features" in item["rules"] for item in plan["changes"]))
+        self.assertTrue(any(f"CSC file found and skipped: {path} (binary)" in message for message in messages))
+        rendered = summary(plan)
+        self.assertIn(path, rendered)
+        self.assertIn("customer_carrier_feature.json (binary)", rendered)
+        self.assertIn("No customer_carrier_feature_plain.json", rendered)
 
     def test_pasted_depot_regions_find_only_plain_json_and_merge_at_identical_paths(self):
-        from bt_delta.blank import BlankPlanner
         reference_root = "//BENI_CSC/Strawberry/EXYNOS/m36x"
         current_root = "//COOSA_CSC/Strawberry/EXYNOS/m36x"
         self.config["reference"]["csc_path"] = reference_root
@@ -542,13 +512,9 @@ class WorkflowTests(unittest.TestCase):
         for change in changes:
             self.assertEqual(json.loads(base64.b64decode(change["after"])),
                              {"Keep":"current","CurrentOnly":1,"Missing":True})
-        blank = BlankPlanner(self.p4, self.config).build()
-        self.assertFalse(any(check["status"] == "blocked" for check in blank["checks"]))
-        self.assertEqual({change["path"] for change in blank["changes"] if "csc.features" in change["rules"]}, expected)
-        for result in (plan, blank):
-            self.assertFalse(any(check["rule"] == "csc.features" and check["status"] == "review" for check in result["checks"]))
-            self.assertFalse(any(check["rule"] == "csc.features" and check["status"] == "skipped" for check in result["checks"]))
-            self.assertFalse(any(snapshot["path"] in binaries for snapshot in result["snapshots"]))
+        self.assertFalse(any(check["rule"] == "csc.features" and check["status"] == "review" for check in plan["checks"]))
+        self.assertFalse(any(check["rule"] == "csc.features" and check["status"] == "skipped" for check in plan["checks"]))
+        self.assertFalse(any(snapshot["path"] in binaries for snapshot in plan["snapshots"]))
 
     def test_every_collection_and_region_uses_the_same_relative_feature_path(self):
         current_root = "//COOSA_CSC/Strawberry/EXYNOS/m36x"
@@ -613,12 +579,6 @@ class WorkflowTests(unittest.TestCase):
         second = self.build()
         self.assertEqual(second["changes"], [])
 
-    def test_demo_plan_cannot_be_applied(self):
-        plan = demo_plan(self.root)
-        with self.assertRaises(ApprovalError):
-            self.execute(plan)
-        self.assertFalse(self.p4.calls)
-
     def test_local_line_endings_and_binary_bytes(self):
         self.assertEqual(local_bytes(b"a\nb\n", "text", "win"), b"a\r\nb\r\n")
         self.assertEqual(local_bytes(b"\x00\r\n", "binary", "unix"), b"\x00\r\n")
@@ -651,7 +611,7 @@ class WorkflowTests(unittest.TestCase):
             queries.append(pattern)
             return original(pattern)
         self.p4.files = track
-        path = resolver.discover('reference', 'system', 'board_config')
+        path = resolver.locate('reference.system.board_config')
         self.assertEqual(queries, [path])
         self.assertTrue(path.startswith('//MODEL/PROD_BENI/'))
 
@@ -661,13 +621,13 @@ class WorkflowTests(unittest.TestCase):
         queries = []
         original = self.p4.files
         self.p4.files = lambda path: queries.append(path) or original(path)
-        path = resolver.discover('reference', 'system', 'bluetooth_header', optional=True)
+        path = resolver.locate('reference.system.bluetooth_header', optional=True)
         self.assertEqual(queries, [path])
         self.assertIn('/EXYNOS/m36x_sssi/device/m36x_common/Bluetooth/bdroid_buildcfg.h', path)
 
     def test_editable_header_path_with_model_placeholder_copies_new_location(self):
-        from bt_delta.catalog import default_catalog
-        catalog = default_catalog()
+        from bt_delta.rules.spec import load_spec
+        catalog = load_spec()
         for role in ('reference', 'current'):
             file = catalog['files'][role + '.system.bluetooth_header']
             file['routes'].append({**file['routes'][0], 'relative': file['routes'][0]['relative'].replace('Bluetooth/bdroid_buildcfg.h', 'BT/${' + role + '.model}_buildcfg.h')})
@@ -695,7 +655,7 @@ class WorkflowTests(unittest.TestCase):
         queries = []
         self.p4.files = lambda pattern: queries.append(pattern) or []
         with self.assertRaisesRegex(MappingError, 'no configured anchor route'):
-            resolver.discover('reference', 'system', 'board_config')
+            resolver.locate('reference.system.board_config')
         self.assertEqual(queries, [])
 
     def test_timeout_stops_remaining_rules(self):

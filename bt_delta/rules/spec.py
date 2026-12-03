@@ -1,4 +1,4 @@
-"""Versioned rules and companion comparison settings. No domain defaults live here."""
+"""Load rule packs and validate references and dependencies."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import json
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SPEC = ROOT / "checklist" / "slsi.json"
 FORMATS = {"text", "make", "init", "xml", "json", "binary"}
 OPERATIONS = {
@@ -147,51 +147,7 @@ def _read_json(path, label):
         raise SpecError(f"Cannot load {label} file {path}: {exc}") from exc
 
 
-def _resolve_comparison(spec, base_dir):
-    """Expand the companion into the existing runtime shape, preserving plan hashes.
-
-    The source files stay separate. Legacy inline packs and callers holding a
-    resolved catalogue keep working without changing planner/comparison behavior.
-    """
-    if "comparison_file" not in spec:
-        return
-    if "comparison" in spec or any(
-        "comparison" in file for file in spec["files"].values()
-    ):
-        raise SpecError(
-            "comparison_file cannot be combined with inline comparison settings; "
-            "move all comparison policies into the companion file"
-        )
-    path = Path(spec.pop("comparison_file")).expanduser()
-    if not path.is_absolute():
-        if base_dir is None:
-            raise SpecError(
-                "Relative comparison_file requires the rules directory; "
-                "use load_spec(path) or validate_spec(..., base_dir=...)"
-            )
-        path = Path(base_dir) / path
-    path = path.resolve()
-    profile = _read_json(path, "comparison")
-    from .schema import validate_document
-
-    try:
-        validate_document(profile, "comparison-v1.schema.json")
-        if profile["rules_id"] != spec["id"]:
-            raise SpecError(
-                f"rules_id {profile['rules_id']!r} does not match rules pack {spec['id']!r}"
-            )
-        unknown = profile["files"].keys() - spec["files"].keys()
-        if unknown:
-            raise SpecError("Unknown comparison file IDs: " + ", ".join(sorted(unknown)))
-    except SpecError as exc:
-        raise SpecError(f"Invalid comparison file {path}: {exc}") from exc
-    for name, policy in profile["files"].items():
-        spec["files"][name]["comparison"] = policy
-    if "exclude" in profile:
-        spec["comparison"] = {"exclude": profile["exclude"]}
-
-
-def validate_spec(spec, *, base_dir=None):
+def validate_spec(spec):
     spec = copy.deepcopy(spec)
     if not isinstance(spec, dict) or spec.get("schema_version") != 2:
         raise SpecError(
@@ -200,7 +156,6 @@ def validate_spec(spec, *, base_dir=None):
     from .schema import validate_document
 
     validate_document(spec)
-    _resolve_comparison(spec, base_dir)
     _object(
         spec,
         {
@@ -216,7 +171,6 @@ def validate_spec(spec, *, base_dir=None):
             "rules",
             "report",
             "preconditions",
-            "comparison",
         },
         {"schema_version", "id", "title", "inputs", "sources", "files", "rules"},
         "rules file",
@@ -306,7 +260,7 @@ def validate_spec(spec, *, base_dir=None):
     for name, file in spec["files"].items():
         _object(
             file,
-            {"source", "kind", "format", "routes", "filter", "comparison", "when"},
+            {"source", "kind", "format", "routes", "filter", "when"},
             {"source", "kind", "format", "routes"},
             f"files.{name}",
         )
@@ -343,24 +297,6 @@ def validate_spec(spec, *, base_dir=None):
             for key in ("anchor_regex", "mapped_regex"):
                 if key in route:
                     _regex(route[key], name)
-        if "comparison" in file:
-            _object(
-                file["comparison"],
-                {"include", "latest_scope", "list_variables", "xml_identity", "mode"},
-                (),
-                name + ".comparison",
-            )
-            if file["comparison"].get("latest_scope", "context") not in (
-                "context",
-                "file",
-            ):
-                raise SpecError(f"{name}: latest_scope must be context or file")
-            if file["comparison"].get("mode") == "requirements" and file[
-                "format"
-            ] not in ("xml", "json"):
-                raise SpecError(
-                    f"{name}: requirements comparison mode is supported for XML and JSON"
-                )
     if not isinstance(spec["rules"], list):
         raise SpecError("rules: expected a list")
     ids = set()
@@ -786,7 +722,7 @@ def load_spec(path=None, *, config=None):
         .resolve()
     )
     spec = _read_json(path, "rules")
-    return validate_spec(spec, base_dir=path.parent)
+    return validate_spec(spec)
 
 
 def rule_source(rule):

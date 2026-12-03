@@ -14,7 +14,7 @@ import difflib
 import re
 
 from .planner import decode, digest, seal, verify_seal
-from .transforms import TransformError, _ASSIGNMENT, _make_statements
+from .content.transforms import TransformError, _ASSIGNMENT, _make_statements
 
 
 @dataclass(frozen=True)
@@ -187,7 +187,7 @@ class ReviewSelection:
         self.original = copy.deepcopy(plan)
         self.choices = {}
         for change in plan["changes"]:
-            formats = {r["format"] for r in plan.get("requirements", []) if r["target_path"] == change["path"]}
+            formats = {r["format"] for r in plan.get("previews", []) if r["target_path"] == change["path"]}
             format = formats.pop() if len(formats) == 1 else "text"
             choices = change_choices(change, format)
             before = base64.b64decode(change["before"])

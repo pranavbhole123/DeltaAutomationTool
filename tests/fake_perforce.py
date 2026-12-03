@@ -1,15 +1,14 @@
-"""Synthetic offline depot for demonstration and integration tests. No P4 calls."""
+"""In-memory Perforce fixture for integration tests."""
 from __future__ import annotations
 
 import copy
 from pathlib import Path
 
-from .config import validate
-from .planner import Planner, seal
-from .resolver import pattern_regex
+from bt_delta.config import validate
+from bt_delta.resolver import pattern_regex
 
 
-class DemoP4:
+class FakeP4:
     def __init__(self, root):
         self.port, self.user, self.client = "OFFLINE", "demo", "demo_workspace"
         self.root = str(Path(root).resolve())
@@ -74,7 +73,7 @@ class DemoP4:
 
 
 def fixture(root):
-    p4 = DemoP4(root)
+    p4 = FakeP4(root)
     config = {"model": "m36x", "common_device": "m36x_common", "chipset": "s5e8835", "ap": "erd8835",
               "hcf_variant": "m36xxx", "products": ["m36xxx"], "jdm": False, "paths": {},
               "current": {"system_template": "DEMO_SYSTEM_CURRENT", "vendor_template": "DEMO_VENDOR_CURRENT", "csc_path": "//COOSA_CSC/m36x/OMC/ODM"},
@@ -136,11 +135,3 @@ def fixture(root):
                 put(vendor_android + "/vendor/samsung_slsi/mx140/firmware/quartz_s621p/mx140.bin", b"synthetic-firmware", "binary")
         put(config[role]["csc_path"] + "/INS/system/customer_carrier_feature_plain.json", '{"CarrierFeature_BT_EnableSAP": "FALSE", "Keep": true}\n')
     return p4, validate(config)
-
-
-def demo_plan(directory):
-    p4, config = fixture(Path(directory) / "synthetic_workspace")
-    plan = Planner(p4, config).build()
-    plan["mode"] = "demo"
-    plan["source"] += " - SYNTHETIC DATA; not real M36X chipset or firmware evidence"
-    return seal(plan)

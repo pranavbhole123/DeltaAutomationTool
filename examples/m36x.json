@@ -16,12 +16,6 @@
     "client": "pranav.b1_pranav-b1-p_1329",
     "executable": "p4"
   },
-  "chipset": "",
-  "ap": "",
-  "hcf_variant": "",
-  "products": [],
   "check_csc_features": false,
-  "jdm": false,
-  "firmware_sha256": "",
-  "paths": {}
+  "jdm": false
 }

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from bt_delta.demo import fixture
+from fake_perforce import fixture
 from bt_delta.perforce import MappingError
 from bt_delta.resolver import Resolver
 
@@ -26,17 +26,17 @@ class TargetedRouteTests(unittest.TestCase):
         for version in ('', '2', '12', '202601'):
             with self.subTest(version=version):
                 resolver = Resolver(self.p4, self.config)
-                expected = resolver.discover('current', 'vendor', 'manifest')
+                expected = resolver.locate('current.vendor.manifest')
                 self.replace_paths('/EXYNOS/', '/EXYNOS' + version + '/')
                 resolver = Resolver(self.p4, self.config)
                 with patch.object(self.p4, 'files', wraps=self.p4.files) as files:
-                    actual = resolver.discover('current', 'vendor', 'manifest')
-                    resolver.discover('current', 'vendor', 'board_config')
+                    actual = resolver.locate('current.vendor.manifest')
+                    resolver.locate('current.vendor.board_config')
                     self.config['firmware'] = 'quartz_s621p'
-                    firmware = resolver.discover('current', 'vendor', 'firmware')
+                    firmware = resolver.locate('current.vendor.firmware')
                     self.assertIn('/EXYNOS' + version + '/android/', firmware)
                 self.assertEqual(actual, expected.replace('/EXYNOS/', '/EXYNOS' + version + '/'))
-                self.assertEqual(files.call_count, 3)
+                self.assertEqual(sum(c.args[0] == firmware for c in files.call_args_list), 1)
                 for call in files.call_args_list:
                     self.assertNotIn('*', call.args[0])
                     self.assertNotIn('...', call.args[0])
@@ -47,11 +47,11 @@ class TargetedRouteTests(unittest.TestCase):
         resolver = Resolver(self.p4, self.config)
         with patch.object(self.p4, 'files', wraps=self.p4.files) as files:
             with self.assertRaises(MappingError):
-                resolver.discover('current', 'vendor', 'manifest')
+                resolver.locate('current.vendor.manifest')
         files.assert_not_called()
 
     def test_manifest_uses_each_templates_own_mapped_ap_folder(self):
-        self.config.update(chipset='s5e8825', ap='universal8825')
+        self.change_board_chip()
         manifests = {}
         for role, branch, version, exynos, mapped_ap in (
                 ('current', 'COOSA', 'ONEUI_9_0/FLUMEN', 'EXYNOS2', 'erd8825'),
@@ -68,10 +68,15 @@ class TargetedRouteTests(unittest.TestCase):
 
         resolver = Resolver(self.p4, self.config)
         with patch.object(self.p4, 'files', wraps=self.p4.files) as files:
-            self.assertEqual(resolver.discover('reference', 'vendor', 'manifest'), manifests['reference'])
-            self.assertEqual(resolver.discover('current', 'vendor', 'manifest'), manifests['current'])
-        self.assertEqual([call.args[0] for call in files.call_args_list],
+            self.assertEqual(resolver.locate('reference.vendor.manifest'), manifests['reference'])
+            self.assertEqual(resolver.locate('current.vendor.manifest'), manifests['current'])
+        self.assertEqual([call.args[0] for call in files.call_args_list if call.args[0].endswith('/manifest.xml')],
                          [manifests['reference'], manifests['current']])
+
+    def change_board_chip(self):
+        for path, (rev, data, kind) in list(self.p4.data.items()):
+            if path.endswith('/BoardConfigCommon.mk'):
+                self.p4.data[path] = rev, data.replace(b's5e8835', b's5e8825').replace(b'erd8835', b'universal8825'), kind
 
     def hardware_view(self, role, prefix):
         template = self.config[role]['vendor_template']
@@ -81,7 +86,9 @@ class TargetedRouteTests(unittest.TestCase):
         }
 
     def test_common_and_cinnamon_share_hardware_anchor_for_both_targets(self):
-        self.config.update(model='m34x', chipset='s5e8825', hcf_variant='m34xxx')
+        self.change_board_chip()
+        self.replace_paths('m36x', 'm34x')
+        self.config['model'] = 'm34x'
         roots = {
             'current': '//COOSA/VENDOR_VINCE_ONEUI_7_0/VENDOR/Cinnamon/vendor/samsung/hardware/vendor',
             'reference': '//PROD_BENI/ONEUI_8_5/SM-A266M_A536_A336_M336_M346_A256_P62X_ALL_MR202601/VENDOR_SOLO_ONEUI_4_1/VENDOR/Common/vendor/samsung/hardware/vendor',
@@ -96,16 +103,16 @@ class TargetedRouteTests(unittest.TestCase):
             self.p4.data[root + '/notm34x/mx140_bt.hcf'] = (1, b'other model', 'binary')
             resolver = Resolver(self.p4, self.config)
             with patch.object(self.p4, 'files', wraps=self.p4.files) as files:
-                self.assertEqual(resolver.discover(role, 'vendor', 'hcf_makefile'), mk)
-                self.assertEqual([r['depotFile'] for r in resolver.discover(role, 'vendor', 'hcf')], [hcf])
-            self.assertEqual([c.args[0] for c in files.call_args_list], [mk, root + '/...'])
+                self.assertEqual(resolver.locate(f'{role}.vendor.hcf_makefile'), mk)
+                self.assertEqual([r['depotFile'] for r in resolver.locate(f'{role}.vendor.hcf')], [hcf])
+            self.assertEqual([c.args[0] for c in files.call_args_list if '/bluetooth/' in c.args[0]], [mk, root + '/...'])
 
     def test_broader_hardware_view_is_translated_without_cinnamon_assumption(self):
         self.replace_paths('/VENDOR/Cinnamon/', '/VENDOR/Common/')
         resolver = Resolver(self.p4, self.config)
         for role in ('reference', 'current'):
-            self.assertIn('/VENDOR/Common/', resolver.discover(role, 'vendor', 'hcf_makefile'))
-            records = resolver.discover(role, 'vendor', 'hcf')
+            self.assertIn('/VENDOR/Common/', resolver.locate(f'{role}.vendor.hcf_makefile'))
+            records = resolver.locate(f'{role}.vendor.hcf')
             self.assertEqual(len(records), 1)
             self.assertIn('/VENDOR/Common/', records[0]['depotFile'])
 
@@ -116,12 +123,12 @@ class TargetedRouteTests(unittest.TestCase):
         root = prefix + '/bluetooth/slsi/s5e8835'
         self.p4.specs[template]['View1'] = '-' + root + '/... //' + template + '/android/vendor/samsung/hardware/vendor/bluetooth/slsi/s5e8835/...'
         self.p4.data[root + '/m36xxx/bt.hcf'] = (1, b'hcf', 'binary')
-        self.assertEqual(Resolver(self.p4, self.config).discover('current', 'vendor', 'hcf', optional=True), [])
+        self.assertEqual(Resolver(self.p4, self.config).locate('current.vendor.hcf', optional=True), [])
 
     def test_original_exact_file_lookup_still_makes_one_query(self):
         resolver = Resolver(self.p4, self.config)
         with patch.object(self.p4, 'files', wraps=self.p4.files) as files:
-            path = resolver.discover('current', 'vendor', 'board_config')
+            path = resolver.locate('current.vendor.board_config')
         files.assert_called_once_with(path)
 
 

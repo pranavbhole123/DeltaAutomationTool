@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from bt_delta.demo import fixture
+from fake_perforce import fixture
 from bt_delta.planner import Planner, compact_summary, save_plan, seal, summary
 
 

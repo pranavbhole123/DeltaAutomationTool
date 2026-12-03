@@ -6,11 +6,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from bt_delta.blank import BlankPlanner
-from bt_delta.demo import DemoP4
-from bt_delta.expressions import Values
+from fake_perforce import FakeP4
+from bt_delta.rules.expressions import Values
 from bt_delta.planner import Planner
-from bt_delta.spec import load_spec, set_value
+from bt_delta.rules.spec import load_spec, set_value
 
 ROOT = Path(__file__).resolve().parents[1]
 OFFLOAD = """ifeq ($(shell secspfbool SEC_PRODUCT_FEATURE_BLUETOOTH_SUPPORT_A2DP_OFFLOAD), y)
@@ -44,10 +43,12 @@ def fixture(root, name, **overrides):
         "perforce": {"port": "OFFLINE", "user": "demo", "client": "demo_workspace"},
         **overrides,
     }
-    p4 = DemoP4(root)
+    p4 = FakeP4(root)
     reads = []
     paths = {}
     for source, data in spec["sources"].items():
+        if data["kind"] != "template":
+            continue
         template = source.replace(".", "_").upper()
         set_value(config, data["input"], template)
         p4.specs[template] = {
@@ -55,9 +56,13 @@ def fixture(root, name, **overrides):
             "View0": f"//PACK/{source}/... //{template}/...",
         }
     values = Values(spec, config)
+    values.cache.update({"current.chip": config["radio_chip"], "reference.chip": config["radio_chip"],
+                         "current.ap": config["board_platform"], "reference.ap": config["board_platform"]})
     # The provided fixture inputs resolve paths; content and expected results below
     # are independent, concrete workbook examples rather than selector-generated text.
     for key, file in spec["files"].items():
+        if file["source"].endswith(".csc"):
+            continue
         route = next(
             r["client_relative"] for r in file["routes"] if "client_relative" in r
         )
@@ -163,8 +168,8 @@ class QualcommTests(unittest.TestCase):
         )
         return self.build()
 
-    def build(self, blank=False):
-        return (BlankPlanner if blank else Planner)(
+    def build(self):
+        return Planner(
             self.p4, self.config, self.spec
         ).build()
 
@@ -191,16 +196,15 @@ class QualcommTests(unittest.TestCase):
             source = self.paths["reference.vendor.packages"]
             sample = MakeContentTests.sample.replace("xcover7pro", self.config["model"])
             self.p4.data[source] = (1, (sample + "# Camera\nPRODUCT_PACKAGES += CameraOnly\n").encode(), "text")
-            for blank in (False, True):
-                with self.subTest(pack=pack, blank=blank):
-                    plan = self.build(blank)
-                    self.assertEqual(self.checks(plan)["vendor.packages"]["status"], "change")
-                    content = self.changes(plan)[self.paths["current.vendor.packages"]]
-                    for member in ("msbtfw12.mbn", "msbtfw12.tlv", "msnv12.bin", "btcoex_cont_config"):
-                        self.assertIn(member, content)
-                    self.assertIn("include vendor/samsung/hardware/vendor/bluetooth/bluetooth_device.mk", content)
-                    self.assertIn("include device/samsung/" + self.config["model"] + "_common/Bluetooth/Bluetooth.mk", content)
-                    self.assertNotIn("CameraOnly", content)
+            with self.subTest(pack=pack):
+                plan = self.build()
+                self.assertEqual(self.checks(plan)["vendor.packages"]["status"], "change")
+                content = self.changes(plan)[self.paths["current.vendor.packages"]]
+                for member in ("msbtfw12.mbn", "msbtfw12.tlv", "msnv12.bin", "btcoex_cont_config"):
+                    self.assertIn(member, content)
+                self.assertIn("include vendor/samsung/hardware/vendor/bluetooth/bluetooth_device.mk", content)
+                self.assertIn("include device/samsung/" + self.config["model"] + "_common/Bluetooth/Bluetooth.mk", content)
+                self.assertNotIn("CameraOnly", content)
 
     def test_wcn_all_reported_init_rules_scan_repeated_events(self):
         self.p4, self.config, self.spec, self.paths, self.reads = fixture(self.root, "qcom-wcn")
@@ -219,20 +223,19 @@ class QualcommTests(unittest.TestCase):
             current = event + "\n    setprop unrelated.current yes\n" + event + "\n    setprop keep.current yes\n"
             self.p4.data[self.paths["reference." + file_id]] = (1, reference.encode(), "text")
             self.p4.data[self.paths["current." + file_id]] = (1, current.encode(), "text")
-        for blank in (False, True):
-            with self.subTest(blank=blank):
-                plan = self.build(blank)
-                for rule, file_id, event in cases:
-                    self.assertEqual(self.checks(plan)[rule]["status"], "change", self.checks(plan)[rule])
-                    content = self.changes(plan)[self.paths["current." + file_id]]
-                    self.assertIn(event, content)
-                    if file_id == "vendor.root_init":
-                        self.assertEqual(content.count("mkdir /data/log/bt"), 1)
-                        self.assertIn("mkdir /data/log 0775 system log", content)
-                    else:
-                        self.assertEqual(content.count("mkdir /data/misc/bluetooth"), 1)
-                        self.assertIn("chmod 0660 /data/misc/bluetooth/config", content)
-                    self.assertNotIn("unrelated.one", content)
+        with self.subTest():
+            plan = self.build()
+            for rule, file_id, event in cases:
+                self.assertEqual(self.checks(plan)[rule]["status"], "change", self.checks(plan)[rule])
+                content = self.changes(plan)[self.paths["current." + file_id]]
+                self.assertIn(event, content)
+                if file_id == "vendor.root_init":
+                    self.assertEqual(content.count("mkdir /data/log/bt"), 1)
+                    self.assertIn("mkdir /data/log 0775 system log", content)
+                else:
+                    self.assertEqual(content.count("mkdir /data/misc/bluetooth"), 1)
+                    self.assertIn("chmod 0660 /data/misc/bluetooth/config", content)
+                self.assertNotIn("unrelated.one", content)
 
     def test_wcn_reference_and_firmware_workflow(self):
         plan = self.run_pack("qcom-wcn")
@@ -284,6 +287,10 @@ class QualcommTests(unittest.TestCase):
 
     def test_qca_skips_ant_and_hearing_for_ineligible_model(self):
         plan = self.run_pack("qcom-qca", ant_support="disabled", jdm=True, slsi_ap="no")
+        board = self.paths["reference.vendor.board"]
+        rev, data, kind = self.p4.data[board]
+        self.p4.data[board] = rev, data.replace(b"qualcomm-uart", b"disabled"), kind
+        plan = self.build()
         self.assert_clean(plan)
         checks = self.checks(plan)
         self.assertEqual("skipped", checks["vendor.ant_board"]["status"])
@@ -302,7 +309,7 @@ class QualcommTests(unittest.TestCase):
         rev, text, kind = self.p4.data[board]
         self.p4.data[board] = (
             rev,
-            text.replace(b'BOARD_ANT_WIRELESS_DEVICE := "qualcomm-uart"\n', b""),
+            text.replace(b'TARGET_BOARD_PLATFORM := msm8937_32go\n', b'').replace(b'BOARD_ANT_WIRELESS_DEVICE := "qualcomm-uart"\n', b""),
             kind,
         )
         plan = self.build()
@@ -332,13 +339,8 @@ class QualcommTests(unittest.TestCase):
                 self.assertFalse(
                     [c for c in again["checks"] if c["status"] == "blocked"]
                 )
-                self.reads.clear()
-                blank = self.build(blank=True)
-                self.assertFalse(
-                    [c for c in blank["checks"] if c["status"] == "blocked"]
-                )
-                self.assertFalse([p for p in self.reads if "/current." in p])
                 self.assertFalse(self.p4.calls)
+
 
     def test_current_build_log_changes_only_current_target_paths(self):
         self.run_pack("qcom-wcn")
@@ -363,7 +365,9 @@ class QualcommTests(unittest.TestCase):
 
     def test_unknown_firmware_family_requires_review_without_firmware_read(self):
         self.run_pack("qcom-wcn")
-        self.config["radio_chip"] = "unlisted"
+        board = self.paths["reference.vendor.board"]
+        rev, data, kind = self.p4.data[board]
+        self.p4.data[board] = rev, data.replace(b"wcn3990", b"unlisted"), kind
         plan = self.build()
         self.assertEqual("review", self.checks(plan)["vendor.firmware"]["status"])
         self.assertNotIn(self.paths["current.vendor.firmware"], self.reads)
