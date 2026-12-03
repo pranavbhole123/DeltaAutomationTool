@@ -1,18 +1,17 @@
 """Start a planning run and coordinate rules until the plan is ready for review."""
 
-import json
+from copy import deepcopy
 from datetime import datetime, timezone
 from ..rules.spec import rule_source, get_value
 from ..rules.expressions import Unresolved
 from ..resolver import DiscoveryMiss, Resolver
 from ..perforce import PerforceTimeout
 
-from .integrity import canonical, digest, seal
-from .state import RuleOutcome
-from .steps import StepRunner
+from .state import PlanState, RuleOutcome
+from .steps import execute_step
 
 
-class Planner(StepRunner):
+class Planner(PlanState):
     """Run a rule pack against the selected reference and current templates."""
 
     def context(self):
@@ -37,7 +36,7 @@ class Planner(StepRunner):
                 raise ValueError(self._message(item["message"]))
 
     def build(self):
-        """Run eligible rules in dependency order and return a sealed plan for review."""
+        """Run eligible rules in dependency order and return a plan for review."""
         self.log(
             f"START normal plan: rules={self.catalog['id']}; workspace={self.config['perforce']['client']}"
         )
@@ -46,7 +45,6 @@ class Planner(StepRunner):
             "mode": "live",
             "run_id": self.run_id,
             "created_at": datetime.now(timezone.utc).isoformat(),
-            "catalog_sha256": digest(canonical(self.catalog)),
             "source": self.catalog.get("source", self.catalog["title"]),
             "rules_id": self.catalog["id"],
             "rules_schema_version": 2,
@@ -56,7 +54,6 @@ class Planner(StepRunner):
             "identity": self.p4.identity(),
             "workspace": self.p4.workspace_spec(),
         }
-        completed = {}
         try:
             self.context()
         except Exception as exc:
@@ -66,112 +63,7 @@ class Planner(StepRunner):
                 str(exc),
             )
         else:
-            # Pick the first rule whose prerequisites have finished. This preserves pack order when several are ready.
-            pending = list(self.catalog["rules"])
-            while pending:
-                ready = next(
-                    (
-                        r
-                        for r in pending
-                        if all(d in completed for d in r.get("depends_on", []))
-                    ),
-                    None,
-                )
-                if ready is None:
-                    raise ValueError("Unresolved rule dependencies")
-                pending.remove(ready)
-                rule = dict(ready, source=rule_source(ready))
-                self.rule_paths = []
-                # Remember the accumulated edits before starting this rule so a later step can fail safely.
-                previous = json.loads(json.dumps(self.edits))
-                npreviews, nresults = (
-                    len(self.previews),
-                    len(self.results),
-                )
-                self.log(f"RULE START {rule['id']}: {rule['title']}")
-                try:
-                    if any(
-                        completed[d] not in ("pass", "change")
-                        for d in rule.get("depends_on", [])
-                    ):
-                        raise RuleOutcome(
-                            "review",
-                            "A prerequisite rule is unresolved; no edits proposed.",
-                        )
-                    if not self.values.condition(rule.get("when", True)):
-                        raise RuleOutcome(
-                            "skipped",
-                            rule.get("disabled_message", "Rule condition is disabled."),
-                        )
-                    statuses, messages = [], []
-                    for step in rule["steps"]:
-                        if not self.values.condition(step.get("when", True)):
-                            continue
-                        try:
-                            status, message = self.execute_step(rule, step)
-                        except RuleOutcome as exc:
-                            if exc.status != "skipped":
-                                raise
-                            status, message = exc.status, exc.message
-                        if step["op"] != "assert" or len(rule["steps"]) == 1:
-                            statuses.append(status)
-                        messages.append(message)
-                    # One rule can have several step outcomes. The first status in this priority list wins.
-                    status = next(
-                        (
-                            s
-                            for s in (
-                                "blocked",
-                                "review",
-                                "change",
-                                "pass",
-                                "manual",
-                                "skipped",
-                            )
-                            if s in statuses
-                        ),
-                        "skipped",
-                    )
-                    self.result(
-                        rule,
-                        status,
-                        "\n".join(dict.fromkeys(messages)) or "No applicable steps.",
-                        list(dict.fromkeys(self.rule_paths)),
-                    )
-                except Exception as exc:
-                    # Discard only this rule’s partial work. Completed rules keep their results and edits.
-                    self.edits = previous
-                    del self.previews[npreviews:]
-                    del self.results[nresults:]
-                    if isinstance(exc, RuleOutcome):
-                        status, message = exc.status, exc.message
-                    elif isinstance(exc, (Unresolved, DiscoveryMiss)):
-                        status, message = "review", str(exc)
-                    else:
-                        status, message = "blocked", str(exc)
-                    self.result(
-                        rule,
-                        status,
-                        message,
-                        list(
-                            dict.fromkeys(
-                                self.rule_paths
-                                + (exc.paths if isinstance(exc, DiscoveryMiss) else [])
-                            )
-                        ),
-                    )
-                    if isinstance(exc, PerforceTimeout):
-                        self.result(
-                            {
-                                "id": "planning.stopped",
-                                "title": "Planning stopped",
-                                "source": "Perforce",
-                            },
-                            "blocked",
-                            "Remaining rules were not run after a timeout.",
-                        )
-                        break
-                completed[rule["id"]] = status
+            self.run_rules()
         try:
             description = self.values.template(
                 self.catalog.get("report", {}).get("changelist", self.catalog["title"])
@@ -201,8 +93,124 @@ class Planner(StepRunner):
             changelist_description=description,
             variables=self.values.cache,
         )
-        plan = seal(plan)
         self.log(
             f"END normal plan: {len(self.results)} checks; {len(plan['changes'])} file(s)."
         )
         return plan
+
+    def run_rules(self):
+        """Run ready rules in pack order. Stop querying the server after a timeout."""
+        # Pick the first rule whose prerequisites have finished. This preserves pack order when several are ready.
+        completed = {}
+        pending = list(self.catalog["rules"])
+        while pending:
+            ready = next(
+                (
+                    r
+                    for r in pending
+                    if all(d in completed for d in r.get("depends_on", []))
+                ),
+                None,
+            )
+            if ready is None:
+                raise ValueError("Unresolved rule dependencies")
+            pending.remove(ready)
+            rule = dict(ready, source=rule_source(ready))
+            try:
+                completed[rule["id"]] = self.run_rule(rule, completed)
+            except PerforceTimeout:
+                break
+
+    def run_rule(self, rule, completed):
+        """Record this rule’s result, restoring earlier edits if a step fails."""
+        self.rule_paths = []
+        # Remember the accumulated edits before starting this rule so a later step can fail safely.
+        previous = deepcopy(self.edits)
+        npreviews, nresults = (
+            len(self.previews),
+            len(self.results),
+        )
+        self.log(f"RULE START {rule['id']}: {rule['title']}")
+        try:
+            if any(
+                completed[d] not in ("pass", "change")
+                for d in rule.get("depends_on", [])
+            ):
+                raise RuleOutcome(
+                    "review",
+                    "A prerequisite rule is unresolved; no edits proposed.",
+                )
+            if not self.values.condition(rule.get("when", True)):
+                raise RuleOutcome(
+                    "skipped",
+                    rule.get("disabled_message", "Rule condition is disabled."),
+                )
+            status, message = self.run_steps(rule)
+            self.result(rule, status, message, list(dict.fromkeys(self.rule_paths)))
+        except Exception as exc:
+            # Discard only this rule’s partial work. Completed rules keep their results and edits.
+            self.edits = previous
+            del self.previews[npreviews:]
+            del self.results[nresults:]
+            if isinstance(exc, RuleOutcome):
+                status, message = exc.status, exc.message
+            elif isinstance(exc, (Unresolved, DiscoveryMiss)):
+                status, message = "review", str(exc)
+            else:
+                status, message = "blocked", str(exc)
+            self.result(
+                rule,
+                status,
+                message,
+                list(
+                    dict.fromkeys(
+                        self.rule_paths
+                        + (exc.paths if isinstance(exc, DiscoveryMiss) else [])
+                    )
+                ),
+            )
+            if isinstance(exc, PerforceTimeout):
+                self.result(
+                    {
+                        "id": "planning.stopped",
+                        "title": "Planning stopped",
+                        "source": "Perforce",
+                    },
+                    "blocked",
+                    "Remaining rules were not run after a timeout.",
+                )
+                raise
+        return status
+
+    def run_steps(self, rule):
+        """Run enabled steps and reduce their outcomes to one rule status."""
+        statuses, messages = [], []
+        for step in rule["steps"]:
+            if not self.values.condition(step.get("when", True)):
+                continue
+            try:
+                status, message = execute_step(self, rule, step)
+            except RuleOutcome as exc:
+                if exc.status != "skipped":
+                    raise
+                status, message = exc.status, exc.message
+            if step["op"] != "assert" or len(rule["steps"]) == 1:
+                statuses.append(status)
+            messages.append(message)
+        # One rule can have several step outcomes. The first status in this priority list wins.
+        status = next(
+            (
+                s
+                for s in (
+                    "blocked",
+                    "review",
+                    "change",
+                    "pass",
+                    "manual",
+                    "skipped",
+                )
+                if s in statuses
+            ),
+            "skipped",
+        )
+        return status, "\n".join(dict.fromkeys(messages)) or "No applicable steps."

@@ -7,31 +7,11 @@ import json
 import re
 from pathlib import Path
 
+from .schema import SpecError, validate_document
+from .step_validation import FORMATS, validate_step
+
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SPEC = ROOT / "checklist" / "slsi.json"
-FORMATS = {"text", "make", "init", "xml", "json", "binary"}
-OPERATIONS = {
-    "file.copy_if_missing",
-    "tree.copy_missing",
-    "file.exists",
-    "path.assert",
-    "make.content",
-    "make.ensure",
-    "make.packages",
-    "make.includes",
-    "make.values",
-    "make.remove",
-    "text.ensure",
-    "text.remove",
-    "block.sync",
-    "block.remove",
-    "init.ensure",
-    "xml.verify",
-    "xml.ensure",
-    "json.merge_missing",
-    "assert",
-    "manual",
-}
 EXPRS = {
     "var",
     "input",
@@ -59,8 +39,6 @@ EXPRS = {
 }
 
 
-class SpecError(ValueError):
-    pass
 
 
 def unique_object(pairs):
@@ -86,16 +64,6 @@ def set_value(values, path, value):
     for part in parts[:-1]:
         values = values.setdefault(part, {})
     values[parts[-1]] = value
-
-
-def _object(value, fields, required, where):
-    if not isinstance(value, dict):
-        raise SpecError(f"{where}: expected an object")
-    unknown, missing = value.keys() - set(fields), set(required) - value.keys()
-    if unknown or missing:
-        raise SpecError(
-            f"{where}: unknown fields {sorted(unknown)}; missing fields {sorted(missing)}"
-        )
 
 
 def _regex(value, where):
@@ -153,32 +121,8 @@ def validate_spec(spec):
         raise SpecError(
             "Rule schema_version must be 2. See docs/rules.md for migration; legacy implicit defaults are not used."
         )
-    from .schema import validate_document
 
     validate_document(spec)
-    _object(
-        spec,
-        {
-            "schema_version",
-            "id",
-            "title",
-            "source",
-            "inputs",
-            "sources",
-            "lookups",
-            "derive",
-            "files",
-            "rules",
-            "report",
-            "preconditions",
-        },
-        {"schema_version", "id", "title", "inputs", "sources", "files", "rules"},
-        "rules file",
-    )
-    if spec["schema_version"] != 2:
-        raise SpecError(
-            "Rule schema_version must be 2. Migrate legacy catalogues using docs/rules.md; implicit Python defaults are no longer supported."
-        )
     if not all(
         isinstance(spec[key], str) and spec[key].strip() for key in ("id", "title")
     ):
@@ -188,24 +132,6 @@ def validate_spec(spec):
         if not isinstance(spec[key], dict):
             raise SpecError(f"{key}: expected an object")
     for name, field in spec["inputs"].items():
-        _object(
-            field,
-            {
-                "type",
-                "label",
-                "default",
-                "required",
-                "required_when",
-                "pattern",
-                "choices",
-                "visible",
-                "group",
-                "derive",
-                "help",
-            },
-            {"type"},
-            f"inputs.{name}",
-        )
         if field["type"] not in (
             "string",
             "boolean",
@@ -238,32 +164,13 @@ def validate_spec(spec):
         if any(other.startswith(name + ".") for other in spec["inputs"]):
             raise SpecError("Overlapping input paths: " + name)
     for name, source in spec["sources"].items():
-        _object(
-            source,
-            {"kind", "input", "root", "role", "when"},
-            {"kind"},
-            f"sources.{name}",
-        )
         if source["kind"] not in ("template", "depot_root"):
             raise SpecError(f"sources.{name}: unsupported source kind")
         if source["kind"] == "template" and source.get("input") not in spec["inputs"]:
             raise SpecError(f"sources.{name}: unknown template input")
         if source["kind"] == "depot_root" and "root" not in source:
             raise SpecError(f"sources.{name}: missing root")
-    for name, variable in spec["derive"].items():
-        _object(
-            variable,
-            {"value", "export", "required", "when"},
-            {"value"},
-            f"derive.{name}",
-        )
     for name, file in spec["files"].items():
-        _object(
-            file,
-            {"source", "kind", "format", "routes", "filter", "when"},
-            {"source", "kind", "format", "routes"},
-            f"files.{name}",
-        )
         if (
             file["source"] not in spec["sources"]
             or file["kind"] not in ("file", "tree")
@@ -273,21 +180,6 @@ def validate_spec(spec):
         if not isinstance(file["routes"], list) or not file["routes"]:
             raise SpecError(f"files.{name}: routes must be a nonempty list")
         for route in file["routes"]:
-            _object(
-                route,
-                {
-                    "anchor_regex",
-                    "relative",
-                    "client_relative",
-                    "mapped_regex",
-                    "append",
-                    "capture",
-                    "allowed",
-                    "depot",
-                },
-                (),
-                f"files.{name}.routes",
-            )
             kinds = sum(
                 k in route
                 for k in ("anchor_regex", "client_relative", "mapped_regex", "depot")
@@ -301,288 +193,13 @@ def validate_spec(spec):
         raise SpecError("rules: expected a list")
     ids = set()
     for rule in spec["rules"]:
-        _object(
-            rule,
-            {
-                "id",
-                "title",
-                "provenance",
-                "source",
-                "when",
-                "disabled_message",
-                "depends_on",
-                "steps",
-            },
-            {"id", "title", "steps"},
-            "rule",
-        )
         if rule["id"] in ids:
             raise SpecError("Duplicate rule ID: " + rule["id"])
         ids.add(rule["id"])
         if not isinstance(rule["steps"], list) or not rule["steps"]:
             raise SpecError(f"{rule['id']}: steps must be nonempty")
         for step in rule["steps"]:
-            _object(
-                step,
-                {
-                    "op",
-                    "from",
-                    "to",
-                    "select",
-                    "literal",
-                    "policy",
-                    "when",
-                    "condition",
-                    "message",
-                    "status",
-                    "pairing",
-                    "replacements",
-                    "fields",
-                    "identity",
-                    "parent",
-                    "root",
-                    "block",
-                    "choose",
-                    "related",
-                    "inventory",
-                    "assert_path",
-                    "operator",
-                },
-                {"op"},
-                rule["id"] + ".step",
-            )
-            if step["op"] not in OPERATIONS:
-                raise SpecError(f"{rule['id']}: unsupported operation {step['op']}")
-            op = step["op"]
-            if "literal" in step:
-                literal = step["literal"]
-                if op in ("make.ensure", "make.values") and (
-                    not isinstance(literal, dict)
-                    or any(
-                        not isinstance(v, (str, int, float, bool))
-                        for v in literal.values()
-                    )
-                ):
-                    raise SpecError(
-                        rule["id"]
-                        + ": literal must map assignment names to scalar values"
-                    )
-                if op in (
-                    "text.ensure",
-                    "make.packages",
-                    "make.includes",
-                    "init.ensure",
-                ) and (
-                    not isinstance(literal, list)
-                    or any(not isinstance(v, str) for v in literal)
-                ):
-                    raise SpecError(rule["id"] + ": literal must be a list of strings")
-                if op.startswith("xml."):
-                    import xml.etree.ElementTree as ET
-
-                    try:
-                        ET.fromstring(literal)
-                    except (ET.ParseError, TypeError) as exc:
-                        raise SpecError(
-                            rule["id"] + ": literal must be a complete XML document"
-                        ) from exc
-            select = step.get("from", {}).get("select", step.get("select", {}))
-            if "select" in step and "select" in step.get("from", {}):
-                raise SpecError(
-                    rule["id"] + ": declare select once, on the step or its source"
-                )
-            if op == "init.ensure" and "literal" in step and not select.get("event"):
-                raise SpecError(rule["id"] + ": literal init commands need an event")
-            if op.startswith("xml."):
-                import xml.etree.ElementTree as ET
-
-                if not select:
-                    raise SpecError(rule["id"] + ": XML selection is required")
-                if (select.get("names") or select.get("patterns")) and not select.get(
-                    "name_path"
-                ):
-                    raise SpecError(rule["id"] + ": XML name selection needs name_path")
-                if not step.get("identity"):
-                    raise SpecError(rule["id"] + ": XML identity must be nonempty")
-                for path in [select.get("path", "."), step.get("parent", ".")] + [
-                    f["path"] for f in step.get("fields", [])
-                ]:
-                    try:
-                        if not path.startswith("@"):
-                            ET.Element("root").findall(path)
-                    except (SyntaxError, TypeError, KeyError) as exc:
-                        raise SpecError(
-                            rule["id"] + ": invalid supported XML path: " + path
-                        ) from exc
-            if (
-                op == "make.remove"
-                and (select.get("member_names") or select.get("member_patterns"))
-                and not select.get("variable")
-            ):
-                raise SpecError(rule["id"] + ": member removal needs variable")
-            for name in ("reference", "current"):
-                if (
-                    name in step.get("related", {})
-                    and step["related"][name] not in spec["files"]
-                ):
-                    raise SpecError(
-                        rule["id"] + ": unknown related file " + step["related"][name]
-                    )
-            if op in (
-                "make.content",
-                "make.ensure",
-                "make.values",
-                "make.packages",
-                "make.includes",
-                "init.ensure",
-                "text.ensure",
-                "xml.ensure",
-                "xml.verify",
-            ):
-                if ("from" in step) == ("literal" in step):
-                    raise SpecError(
-                        rule["id"] + ": choose exactly one of from or literal"
-                    )
-                if "literal" not in step and not step.get(
-                    "select", step.get("from", {}).get("select")
-                ):
-                    raise SpecError(rule["id"] + ": an explicit selector is required")
-            if op == "make.content" and ("from" not in step or "literal" in step):
-                raise SpecError(rule["id"] + ": make.content requires a reference source")
-            if op == "tree.copy_missing" and step.get("pairing", {}).get(
-                "method"
-            ) not in ("tree_relative", "view_relative"):
-                raise SpecError(rule["id"] + ": tree copy needs an explicit pairing")
-            if op == "block.sync" and not all(
-                step["block"].get(k) for k in ("identity", "compare")
-            ):
-                raise SpecError(
-                    rule["id"] + ": block.sync needs identity and compare fields"
-                )
-            for side in ("from", "to"):
-                if side in step:
-                    _object(
-                        step[side],
-                        {"file", "select"},
-                        {"file"},
-                        rule["id"] + "." + side,
-                    )
-                    if step[side]["file"] not in spec["files"]:
-                        raise SpecError(
-                            f"{rule['id']}: unknown file {step[side]['file']}"
-                        )
-            for side in ("from", "to"):
-                if side not in step:
-                    continue
-                f = spec["files"][step[side]["file"]]
-                if (
-                    side == "to"
-                    and op not in ("file.exists", "path.assert", "xml.verify")
-                    and spec["sources"][f["source"]]["role"] != "current"
-                ):
-                    raise SpecError(
-                        rule["id"] + ": write destinations must use a current source"
-                    )
-                expected = op.split(".")[0]
-                if (
-                    expected in FORMATS
-                    and f["format"] != expected
-                    and not (expected == "text" and f["format"] == "make")
-                ):
-                    raise SpecError(
-                        rule["id"]
-                        + ": operation format differs from "
-                        + step[side]["file"]
-                    )
-                if (
-                    op in ("file.exists", "path.assert", "file.copy_if_missing")
-                    and f["kind"] != "file"
-                ):
-                    raise SpecError(rule["id"] + ": operation requires a single file")
-                if op == "tree.copy_missing" and f["kind"] != "tree":
-                    raise SpecError(rule["id"] + ": operation requires trees")
-            if (
-                op == "json.merge_missing"
-                and spec["files"][step["from"]["file"]]["kind"]
-                != spec["files"][step["to"]["file"]]["kind"]
-            ):
-                raise SpecError(
-                    rule["id"] + ": JSON merge requires matching file/tree kinds"
-                )
-            if "policy" in step:
-                # Never accept a policy that this operation would silently ignore.
-                policies = {
-                    "file.copy_if_missing": {"on_source_missing"},
-                    "tree.copy_missing": {"on_source_missing"},
-                    "file.exists": {"on_missing"},
-                    "path.assert": {"on_missing"},
-                    "block.sync": {"on_source_missing", "on_empty_selection"},
-                    "block.remove": {"on_target_missing"},
-                    "make.remove": {"on_target_missing"},
-                    "text.remove": {"on_target_missing"},
-                    "json.merge_missing": {"on_source_missing", "on_target_missing"},
-                }
-                content_ops = {
-                    "make.content",
-                    "make.ensure",
-                    "make.values",
-                    "make.packages",
-                    "make.includes",
-                    "text.ensure",
-                    "init.ensure",
-                    "xml.ensure",
-                    "xml.verify",
-                }
-                allowed = set(policies.get(op, ()))
-                if (
-                    op == "json.merge_missing"
-                    and spec["files"][step["from"]["file"]]["kind"] == "tree"
-                ):
-                    allowed = {"report_current_only"}
-                if op in content_ops:
-                    allowed.update(
-                        ("on_source_missing", "on_target_missing", "on_empty_selection")
-                    )
-                if op in ("make.content", "make.ensure", "make.values", "text.ensure", "xml.ensure"):
-                    allowed.add("on_value_difference")
-                if op == "init.ensure":
-                    allowed.add("context_patterns")
-                if op == "make.values":
-                    allowed.add("report_current_only")
-                _object(step["policy"], allowed, (), rule["id"] + ".policy")
-                for key in (
-                    "on_source_missing",
-                    "on_target_missing",
-                    "on_empty_selection",
-                    "on_missing",
-                ):
-                    if key in step["policy"] and step["policy"][key] not in (
-                        "review",
-                        "skip",
-                        "block",
-                        "create",
-                    ):
-                        raise SpecError(f'{rule["id"]}: invalid {key}')
-                if step["policy"].get("on_value_difference", "replace") not in (
-                    "replace",
-                    "review",
-                    "preserve",
-                ):
-                    raise SpecError(f'{rule["id"]}: invalid on_value_difference')
-                if "on_value_difference" in step["policy"] and op not in (
-                    "make.content",
-                    "make.ensure",
-                    "make.values",
-                    "text.ensure",
-                    "xml.ensure",
-                ):
-                    raise SpecError(
-                        rule["id"] + ": on_value_difference does not apply to " + op
-                    )
-                if "context_patterns" in step["policy"] and op != "init.ensure":
-                    raise SpecError(
-                        rule["id"] + ": context_patterns applies only to init.ensure"
-                    )
+            validate_step(rule["id"], step, spec)
     # Validate expression references and dependency cycles before network access.
     dependencies = {key: set() for key in spec["derive"]}
     file_dependencies = {key: set() for key in spec["files"]}

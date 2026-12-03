@@ -10,7 +10,7 @@ from unittest.mock import patch
 from bt_delta.config import ConfigError, validate
 from fake_perforce import fixture
 from bt_delta.executor import ApprovalError, ExecutionError, execute, local_bytes
-from bt_delta.planner import Planner, preview_summary, save_plan, seal, summary, verify_seal
+from bt_delta.planner import Planner, preview_summary, save_plan, summary
 from bt_delta.resolver import relative_for
 from bt_delta.perforce import parse_view
 from bt_delta.perforce import PerforceTimeout
@@ -31,7 +31,7 @@ class WorkflowTests(unittest.TestCase):
         return plan
 
     def execute(self, plan, **kwargs):
-        return execute(self.p4, plan, plan["digest"], acknowledge_reviews=True,
+        return execute(self.p4, plan, plan, acknowledge_reviews=True,
                        journal_path=self.root / "execution.json", **kwargs)
 
     def test_csc_checks_default_off_without_discovery_reads_or_previews(self):
@@ -104,14 +104,15 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(ApprovalError):
             execute(self.p4, plan, "wrong")
         with self.assertRaises(ApprovalError):
-            execute(self.p4, plan, plan["digest"])
+            execute(self.p4, plan, plan)
         self.assertFalse(self.p4.calls)
 
     def test_tampered_plan_rejected(self):
         plan = self.build()
+        approved = json.loads(json.dumps(plan))
         plan["changes"][0]["after"] = base64.b64encode(b"unreviewed").decode()
-        with self.assertRaises(ValueError):
-            self.execute(plan)
+        with self.assertRaises(ApprovalError):
+            execute(self.p4, plan, approved)
         self.assertFalse(self.p4.calls)
 
     def test_changed_reference_stops_all_writes(self):
@@ -181,7 +182,7 @@ class WorkflowTests(unittest.TestCase):
         with self.assertRaises(ApprovalError):
             self.execute(plan)
         self.assertFalse(self.p4.calls)
-        result = execute(self.p4, plan, plan["digest"], acknowledge_reviews=True, acknowledge_blocked=True,
+        result = execute(self.p4, plan, plan, acknowledge_reviews=True, acknowledge_blocked=True,
                          journal_path=self.root / "partial-execution.json")
         self.assertEqual(result["status"], "applied_pending_review")
         self.assertTrue(any(item["rule"] == "vendor.hcf" for item in result["blocked"]))
@@ -542,7 +543,7 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(base64.b64decode(changes[target]["after"]), content)
         self.assertFalse(any(path.endswith("notes.json") for path in changes))
         self.assertFalse(any("m35x" in path for path in changes))
-        result = execute(self.p4, plan, plan["digest"], acknowledge_reviews=True,
+        result = execute(self.p4, plan, plan, acknowledge_reviews=True,
                          journal_path=self.root / "regional-execution.json")
         self.assertEqual(result["status"], "applied_pending_review")
         for relative, content in files.items():

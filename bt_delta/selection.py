@@ -1,4 +1,4 @@
-"""Choose a subset of a sealed plan without recomputing its reference evidence.
+"""Choose a subset of a reviewed plan without recomputing its reference evidence.
 
 Make statements and complete conditionals are atomic; init sections are atomic.
 Other formats stay whole-file. Choices always retain the original bytes or use
@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import difflib
 import re
 
-from .planner import decode, digest, seal, verify_seal
+from .content.encoding import decode
 from .content.transforms import TransformError, _ASSIGNMENT, _make_statements
 
 
@@ -181,7 +181,6 @@ class ReviewSelection:
     """Immutable original plan plus deterministic per-file review choices."""
 
     def __init__(self, plan):
-        verify_seal(plan)
         if plan.get("mode") != "live" or plan.get("review_selection"):
             raise ValueError("Select edits from an original live plan")
         self.original = copy.deepcopy(plan)
@@ -221,7 +220,7 @@ class ReviewSelection:
             if change["revision"] is not None and content == before:
                 continue
             edit = copy.deepcopy(change)
-            edit.update(after=base64.b64encode(content).decode("ascii"), after_sha256=digest(content), diff=_diff(change, content))
+            edit.update(after=base64.b64encode(content).decode("ascii"), diff=_diff(change, content))
             plan["changes"].append(edit)
-        plan["review_selection"] = {"source_plan_digest": self.original["digest"], "files": audit}
-        return seal(plan)
+        plan["review_selection"] = {"files": audit}
+        return plan

@@ -16,7 +16,7 @@ from .config import input_settings, validate
 from .rules.spec import DEFAULT_SPEC, load_spec, get_value, set_value
 from .executor import execute
 from .perforce import P4CLI
-from .planner import Planner, canonical, compact_summary, digest, save_plan
+from .planner import Planner, compact_summary, save_plan
 from .selection import ReviewSelection
 
 BASE = Path(__file__).resolve().parent.parent
@@ -28,7 +28,7 @@ def generate_reports(config):
     folder = (
         BASE
         / "reports"
-        / (datetime.now().strftime("%Y%m%d-%H%M%S-%f") + "-" + plan["digest"][:8])
+        / (datetime.now().strftime("%Y%m%d-%H%M%S-%f") + "-" + plan["run_id"])
     )
     return {"plan": plan, "path": save_plan(plan, folder)}
 
@@ -57,6 +57,8 @@ class App(ttk.Frame):
         self.events = queue.Queue()
         self.values = {}
         self.approved = tk.BooleanVar(value=False)
+        self.approved_plan = None
+        self.approved.trace_add("write", self.capture_approval)
         self.status = tk.StringVar(
             value="Enter project and Perforce details, then generate a plan."
         )
@@ -540,7 +542,7 @@ class App(ttk.Frame):
             return
         try:
             config = self.get_config()
-            self.input_hash = digest(canonical(config))
+            self.plan_inputs = config
             self.plan, self.review_plan, self.selection = None, None, None
             self.approved.set(False)
             self.run(
@@ -551,6 +553,10 @@ class App(ttk.Frame):
         except Exception as exc:
             messagebox.showerror("Inputs", str(exc))
 
+    def capture_approval(self, *_):
+        """Remember exactly which edits were on screen when approval was checked."""
+        self.approved_plan = copy.deepcopy(self.review_plan) if self.approved.get() else None
+
     def update_apply(self):
         allowed = (
             not self.busy
@@ -559,11 +565,10 @@ class App(ttk.Frame):
             and self.review_plan
             and self.review_plan["changes"]
             and self.approved.get()
+            and self.review_plan == self.approved_plan
         )
         try:
-            allowed = (
-                allowed and digest(canonical(self.get_config())) == self.input_hash
-            )
+            allowed = allowed and self.get_config() == self.plan_inputs
         except Exception:
             allowed = False
         self.apply_button.configure(state="normal" if allowed else "disabled")
@@ -572,14 +577,17 @@ class App(ttk.Frame):
         self.update_apply()
         if str(self.apply_button["state"]) == "disabled":
             return
+        approved_plan = self.approved_plan
         plan = copy.deepcopy(self.review_plan)
-        folder = self.plan_path.parent / ("selected-" + plan["digest"][:12])
-        journal = folder / ("execution-" + plan["digest"][:12] + ".json")
+        folder = self.plan_path.parent / "selected"
+        journal = folder / ("execution-" + plan["run_id"] + ".json")
 
         def work():
+            if journal.exists():
+                raise ValueError(f"An execution journal already exists: {journal}")
             save_plan(plan, folder)
             return execute(
-                P4CLI(plan["connection"]), plan, plan["digest"],
+                P4CLI(plan["connection"]), plan, approved_plan,
                 acknowledge_reviews=True, acknowledge_blocked=True, journal_path=journal,
             )
 

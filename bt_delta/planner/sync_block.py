@@ -5,7 +5,7 @@ from ..rules.spec import get_value, set_value
 from ..content.operations import blocks
 from ..resolver import DiscoveryMiss
 
-from .integrity import decode
+from ..content.encoding import decode
 from .state import RuleOutcome
 
 

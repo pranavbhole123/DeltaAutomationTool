@@ -10,6 +10,10 @@ from functools import lru_cache
 from pathlib import Path
 
 
+class SpecError(ValueError):
+    """The rule pack cannot be used as written."""
+
+
 @lru_cache(maxsize=1)
 def rule_schema():
     path = Path(__file__).resolve().parents[2] / "checklist" / "rules-v2.schema.json"
@@ -17,8 +21,6 @@ def rule_schema():
 
 
 def validate_document(value):
-    from .spec import SpecError
-
     root = rule_schema()
     types = {
         "object": lambda x: isinstance(x, dict),

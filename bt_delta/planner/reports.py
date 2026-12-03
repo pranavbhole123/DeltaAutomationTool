@@ -6,12 +6,9 @@ from ..excel_report import save_excel_report
 from ..resolver import relative_for
 from ..perforce import MappingError, parse_view
 
-from .integrity import verify_seal
-
 
 def save_plan(plan, directory):
-    """Verify the plan and save its JSON, detailed text, preview text and Excel summary."""
-    verify_seal(plan)
+    """Save the plan as JSON, detailed text, preview text and Excel summary."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     output = directory / "plan.json"
@@ -32,7 +29,7 @@ def summary(plan):
     }
     lines = [
         plan.get("title", "Delta plan"),
-        f"Plan: {plan['digest']}",
+        f"Plan: {plan['run_id']}",
         f"Mode: {plan['mode']}",
         f"Source: {plan['source']}",
         f"Files to change: {len(plan['changes'])}; checks: {counts}",
@@ -50,7 +47,7 @@ def summary(plan):
         lines.extend(
             [
                 "",
-                "Reviewer selection from plan: " + selection["source_plan_digest"],
+                "Reviewer selection from plan: " + plan["run_id"],
                 "Check results below describe the original generated plan; rules were not rerun after selection.",
                 "Only the selected diffs in this plan will be applied.",
             ]

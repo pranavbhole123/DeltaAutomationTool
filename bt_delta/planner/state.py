@@ -2,7 +2,7 @@
 
 import base64
 import difflib
-import json
+from copy import deepcopy
 import uuid
 from ..rules.spec import load_spec, validate_spec
 from ..rules.expressions import Values
@@ -11,7 +11,7 @@ from ..resolver import DiscoveryMiss
 from ..diagnostics import emit
 from ..perforce import MappingError
 
-from .integrity import decode, digest
+from ..content.encoding import decode
 
 
 class RuleOutcome(Exception):
@@ -32,7 +32,7 @@ class PlanState:
             validate_spec(catalog) if catalog is not None else load_spec(config=config)
         )
         self.config = validate(config, self.catalog)
-        self.input_config = json.loads(json.dumps(self.config))
+        self.input_config = deepcopy(self.config)
         self.snapshots, self.edits = {}, {}
         self.results, self.previews, self.rule_paths = [], [], []
         self.evidence = {}
@@ -74,7 +74,7 @@ class PlanState:
                 content, _ = decode(content)
             except UnicodeDecodeError:
                 content = (
-                    f"<binary content: {len(content)} bytes; SHA-256 {digest(content)}>"
+                    f"<binary content: {len(content)} bytes>"
                 )
         self.previews.append(
             {
@@ -125,7 +125,6 @@ class PlanState:
                 "path": path,
                 "revision": None,
                 "type": "text",
-                "sha256": None,
                 "content": "",
             }
         else:
@@ -137,11 +136,10 @@ class PlanState:
                 "path": path,
                 "revision": rev,
                 "type": files[0].get("type", "text"),
-                "sha256": digest(content),
                 "content": base64.b64encode(content).decode("ascii"),
             }
         self.log(
-            f"Snapshot recorded: {path}#{snapshot['revision']}; type={snapshot['type']}; SHA-256={snapshot['sha256']}"
+            f"Snapshot recorded: {path}#{snapshot['revision']}; type={snapshot['type']}"
         )
         self.snapshots[path] = snapshot
         return snapshot
@@ -172,7 +170,6 @@ class PlanState:
                 "path": path,
                 "local_path": local,
                 "revision": before["revision"],
-                "before_sha256": before["sha256"],
                 "before": before["content"],
                 "type": file_type or before["type"],
                 "rules": [],
@@ -180,7 +177,6 @@ class PlanState:
             }
         edit = self.edits[path]
         edit["after"] = base64.b64encode(content).decode("ascii")
-        edit["after_sha256"] = digest(content)
         if rule["id"] not in edit["rules"]:
             edit["rules"].append(rule["id"])
             edit["sources"].append(rule["source"])
@@ -198,10 +194,10 @@ class PlanState:
             )
         except UnicodeDecodeError:
             edit["diff"] = (
-                f"Binary copy: {len(original)} -> {len(content)} bytes; SHA-256 {digest(content)}"
+                f"Binary copy: {len(original)} -> {len(content)} bytes"
             )
         self.log(
-            f"{rule['id']}: proposed edit recorded for {path}; {len(original)} -> {len(content)} bytes; SHA-256 {digest(content)}"
+            f"{rule['id']}: proposed edit recorded for {path}; {len(original)} -> {len(content)} bytes"
         )
         return True
 

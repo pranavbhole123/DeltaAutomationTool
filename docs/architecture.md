@@ -23,5 +23,5 @@ Start with [engine.py](../bt_delta/planner/engine.py). Its `build()` method runs
 - [state.py](../bt_delta/planner/state.py) keeps the original depot bytes, accumulated edits, previews and evidence for one run.
 - [sync_block.py](../bt_delta/planner/sync_block.py) handles a reference block such as an HCF product filter.
 - [merge_tree.py](../bt_delta/planner/merge_tree.py) pairs a tree of reference JSON files with its current destinations.
-- [integrity.py](../bt_delta/planner/integrity.py) encodes content and verifies a plan’s fingerprint.
+- [executor.py](../bt_delta/executor.py) compares the selected plan with the approved copy and rechecks depot revisions, file bytes and workspace mappings before opening files.
 - [reports.py](../bt_delta/planner/reports.py) formats review text and saves the reports, including the Excel summary.

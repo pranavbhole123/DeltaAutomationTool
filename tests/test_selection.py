@@ -10,7 +10,7 @@ import unittest
 
 from fake_perforce import fixture
 from bt_delta.executor import ApprovalError, ExecutionError, execute
-from bt_delta.planner import Planner, digest, seal, summary, verify_seal
+from bt_delta.planner import Planner, summary
 from bt_delta.selection import ReviewSelection
 
 
@@ -19,16 +19,14 @@ def plan_for_bytes(before, after, format="make", file_type="text", revision=1):
     change = {
         "path": path, "local_path": "/workspace/settings", "revision": revision,
         "type": file_type, "before": base64.b64encode(before).decode(),
-        "before_sha256": digest(before) if revision else None,
-        "after": base64.b64encode(after).decode(), "after_sha256": digest(after),
+        "after": base64.b64encode(after).decode(),
         "diff": "", "rules": ["settings"], "sources": ["Test!A1"],
     }
-    return seal({"mode": "live", "changes": [change], "previews": [{"target_path": path, "format": format}]})
+    return {"mode": "live", "changes": [change], "previews": [{"target_path": path, "format": format}]}
 
 
 def selected_bytes(selection, ids):
     plan = selection.plan_for({"//depot/settings": set(ids)})
-    verify_seal(plan)
     if not plan["changes"]:
         return base64.b64decode(selection.original["changes"][0]["before"])
     return base64.b64decode(plan["changes"][0]["after"])
@@ -140,7 +138,7 @@ class SelectionTests(unittest.TestCase):
         self.assertEqual(before, selected_bytes(selection, set()))
         self.assertEqual(after, selected_bytes(selection, {"1"}))
 
-    def test_unknown_choices_corrupt_plan_and_second_selection_rejected(self):
+    def test_unknown_choices_invalid_base64_and_second_selection_rejected(self):
         plan = plan_for_bytes(b"A=old\n", b"A=new\n")
         selection = ReviewSelection(plan)
         for mapping in ({}, {"//depot/settings": {"999"}}, {"//wrong": {"1"}}):
@@ -149,7 +147,7 @@ class SelectionTests(unittest.TestCase):
         reviewed = selection.plan_for(selection.all_selected())
         with self.assertRaises(ValueError):
             ReviewSelection(reviewed)
-        plan["changes"][0]["after"] = ""
+        plan["changes"][0]["after"] = "invalid base64!"
         with self.assertRaises(ValueError):
             ReviewSelection(plan)
 
@@ -162,7 +160,7 @@ class SelectionTests(unittest.TestCase):
             reviewed = selection.plan_for(selection.all_selected())
             self.assertEqual(plan, original)
             for before, after in zip(plan["changes"], reviewed["changes"]):
-                for key in ("path", "before", "after", "revision", "after_sha256"):
+                for key in ("path", "before", "after", "revision"):
                     self.assertEqual(before[key], after[key])
             self.assertEqual(plan["snapshots"], reviewed["snapshots"])
             self.assertIn("Check results below describe the original", summary(reviewed))
@@ -178,12 +176,12 @@ class SelectionTests(unittest.TestCase):
             choice = next(c for c in selection.choices[path] if "BOARD_HAVE_BLUETOOTH :=" in c.label)
             selected[path] = {choice.id}
             reviewed = selection.plan_for(selected)
-            self.assertNotEqual(plan["digest"], reviewed["digest"])
+            self.assertNotEqual(plan["changes"], reviewed["changes"])
             with self.assertRaises(ApprovalError):
-                execute(p4, reviewed, plan["digest"])
+                execute(p4, reviewed, plan)
             self.assertFalse(p4.calls)
             journal = Path(directory) / "execution.json"
-            result = execute(p4, reviewed, reviewed["digest"], acknowledge_reviews=True, acknowledge_blocked=True, journal_path=journal)
+            result = execute(p4, reviewed, reviewed, acknowledge_reviews=True, acknowledge_blocked=True, journal_path=journal)
             self.assertEqual(1, len(result["files"]))
             text = Path(p4.where(path)).read_text()
             self.assertIn("BOARD_HAVE_BLUETOOTH := true", text)
@@ -193,7 +191,7 @@ class SelectionTests(unittest.TestCase):
                 if other["path"] != path:
                     self.assertFalse(Path(other["local_path"]).exists())
             saved = json.loads(journal.read_text())
-            self.assertEqual(plan["digest"], saved["review_selection"]["source_plan_digest"])
+            self.assertEqual(plan["run_id"], saved["plan"])
             self.assertTrue(any(f["excluded"] for f in saved["review_selection"]["files"]))
 
     def test_selected_plan_retains_stale_revision_protection(self):
@@ -206,7 +204,7 @@ class SelectionTests(unittest.TestCase):
             rev, content, file_type = p4.data[changed["path"]]
             p4.data[changed["path"]] = (rev + 1, content, file_type)
             with self.assertRaisesRegex(ExecutionError, "revision changed"):
-                execute(p4, reviewed, reviewed["digest"], acknowledge_reviews=True, acknowledge_blocked=True)
+                execute(p4, reviewed, reviewed, acknowledge_reviews=True, acknowledge_blocked=True)
             self.assertFalse(p4.calls)
 
     def test_empty_selection_creates_no_changelist(self):
@@ -214,6 +212,6 @@ class SelectionTests(unittest.TestCase):
             p4, config = fixture(directory)
             selection = ReviewSelection(Planner(p4, config).build())
             reviewed = selection.plan_for({path: set() for path in selection.choices})
-            result = execute(p4, reviewed, reviewed["digest"], acknowledge_reviews=True, acknowledge_blocked=True)
+            result = execute(p4, reviewed, reviewed, acknowledge_reviews=True, acknowledge_blocked=True)
             self.assertEqual("no_changes", result["status"])
             self.assertFalse(p4.calls)

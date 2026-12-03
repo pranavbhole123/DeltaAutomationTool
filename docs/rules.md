@@ -238,4 +238,11 @@ Schema 1 is rejected deliberately: it depended on implicit Python rules and cann
 4. Validate, inspect a read-only plan, compare expected bytes, and apply only after reviewing the new plan.
 
 
-Adding a new pack using supported operations needs only JSON. Adding a genuinely new parser/operation needs generic implementation, schema validation, tests and documentation; the engine cannot infer arbitrary behavior from prose. The XLSX is source material for authoring and provenance, not a runtime parser or a competing rule source.
+For a new check that uses an existing operation, add a rule to the pack’s `rules` array and point its steps at the relevant entries in `files`. The workbook provides examples and worksheet references. The GUI runs the JSON.
+
+### Adding an operation
+
+1. Describe the operation’s JSON fields in the [rule schema](../checklist/rules-v2.schema.json). Add a cross-field check in [step_validation.py](../bt_delta/rules/step_validation.py) if validity depends on another field or on the referenced file.
+2. Write a function taking `(planner, rule, step)` and returning `(status, message)`. Use the planner to read files and stage changes. Put format-specific parsing or editing in `bt_delta/content/`.
+3. Map the exact JSON name to that function in `HANDLERS` in [steps.py](../bt_delta/planner/steps.py). For example, `file.exists` uses `check_path`. The planner calls the registered function for each enabled step.
+4. Test the operation with a small reference and current file. Check the proposed bytes on the first run and the outcome when the current file already matches.

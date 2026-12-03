@@ -4,7 +4,7 @@ import base64
 import json
 from ..content.json_ops import merge_missing, json_object
 
-from .integrity import decode
+from ..content.encoding import decode
 
 
 def merge_tree(planner, rule, step):

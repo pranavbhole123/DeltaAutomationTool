@@ -8,8 +8,6 @@ from pathlib import Path
 import re
 from datetime import datetime, timezone
 
-from .planner import digest, verify_seal
-
 
 class ApprovalError(ValueError):
     pass
@@ -19,7 +17,7 @@ class ExecutionError(RuntimeError):
     pass
 
 
-def spec_fingerprint(spec):
+def workspace_settings(spec):
     return {k: v for k, v in spec.items() if k in ("Root", "AltRoots", "Stream", "StreamAtChange", "LineEnd", "Options", "Host", "Owner")
             or k.startswith("View") or k.startswith("AltRoots")}
 
@@ -92,7 +90,7 @@ def check_snapshot(p4, snapshot):
         raise ExecutionError(f"Depot revision changed since planning: {snapshot['path']}")
     if rev is not None:
         content = p4.read_file(snapshot["path"], rev)
-        if digest(content) != snapshot["sha256"]:
+        if content != base64.b64decode(snapshot["content"], validate=True):
             raise ExecutionError(f"Depot content changed since planning: {snapshot['path']}")
 
 
@@ -102,11 +100,10 @@ def execute(p4, plan, approval, *, acknowledge_reviews=False, acknowledge_blocke
     Failure after mutation leaves the dedicated pending CL and journal intact.
     It never reverts user work, auto-submits, or changes workspace mappings.
     """
-    verify_seal(plan)
     if plan.get("schema_version") != 1 or plan.get("mode") != "live":
         raise ApprovalError("Only a supported live plan can be applied")
-    if approval != plan["digest"]:
-        raise ApprovalError("Approval must be the complete SHA-256 of the plan you reviewed")
+    if approval != plan:
+        raise ApprovalError("The plan differs from the approved review")
     blocked = [{k: check[k] for k in ("rule", "title", "source", "message", "paths")}
                for check in plan["checks"] if check["status"] == "blocked"]
     if blocked and not acknowledge_blocked:
@@ -121,11 +118,11 @@ def execute(p4, plan, approval, *, acknowledge_reviews=False, acknowledge_blocke
         if identity.get(key) != plan["identity"].get(key):
             raise ExecutionError(f"Perforce identity changed: {key}")
     workspace = p4.workspace_spec()
-    if spec_fingerprint(workspace) != spec_fingerprint(plan["workspace"]):
+    if workspace_settings(workspace) != workspace_settings(plan["workspace"]):
         raise ExecutionError("Workspace specification changed; generate a new plan")
     for spec in plan["templates"].values():
         actual = p4.client_spec(spec["Client"])
-        if spec_fingerprint(actual) != spec_fingerprint(spec):
+        if workspace_settings(actual) != workspace_settings(spec):
             raise ExecutionError(f"Template view changed: {spec['Client']}")
     snapshots = {s["path"]: s for s in plan["snapshots"]}
     if len(snapshots) != len(plan["snapshots"]):
@@ -136,11 +133,9 @@ def execute(p4, plan, approval, *, acknowledge_reviews=False, acknowledge_blocke
     targets = set()
     for change in plan["changes"]:
         snapshot = snapshots.get(change["path"])
-        if not snapshot or snapshot["revision"] != change["revision"] or snapshot["sha256"] != change["before_sha256"]:
+        if not snapshot or snapshot["revision"] != change["revision"] or snapshot["content"] != change["before"]:
             raise ExecutionError("Change does not match its before snapshot")
         content = base64.b64decode(change["after"], validate=True)
-        if digest(content) != change["after_sha256"]:
-            raise ExecutionError("Proposed content hash mismatch")
         local = check_local(p4, change, workspace)
         target = os.path.normcase(str(local.resolve()))
         if target in targets:
@@ -148,14 +143,14 @@ def execute(p4, plan, approval, *, acknowledge_reviews=False, acknowledge_blocke
         targets.add(target)
         prepared.append((change, local, local_bytes(content, change["type"], workspace.get("LineEnd", "local"))))
     if not prepared:
-        return {"status": "no_changes", "plan": plan["digest"], "change": None, "files": [], "blocked": blocked}
-    journal_path = Path(journal_path or ("execution-" + plan["digest"][:12] + ".json"))
+        return {"status": "no_changes", "plan": plan["run_id"], "change": None, "files": [], "blocked": blocked}
+    journal_path = Path(journal_path or ("execution-" + plan["run_id"] + ".json"))
     if journal_path.exists():
         raise ExecutionError(f"Execution journal already exists; inspect it before another attempt: {journal_path}")
     if os.path.normcase(str(journal_path.resolve())) in targets:
         raise ExecutionError("Journal must not overwrite a target file")
     journal_path.parent.mkdir(parents=True, exist_ok=True)
-    journal = {"plan": plan["digest"], "status": "preflight_passed", "change": None, "files": [],
+    journal = {"plan": plan["run_id"], "status": "preflight_passed", "change": None, "files": [],
                "blocked": blocked, "started_at": datetime.now(timezone.utc).isoformat(),
                "acknowledged_reviews": acknowledge_reviews, "acknowledged_blocked": acknowledge_blocked}
     if plan.get("review_selection"):
@@ -166,7 +161,7 @@ def execute(p4, plan, approval, *, acknowledge_reviews=False, acknowledge_blocke
     try:
         p4.enable_writes()
         cl = p4.create_change(f"[Title] {plan.get('changelist_description', plan.get('title', 'Reviewed delta changes'))}\n"
-                              f"[Checklist] {plan['source']}\n[Approved plan] {plan['digest']}\n"
+                              f"[Checklist] {plan['source']}\n[Approved plan] {plan['run_id']}\n"
                               "[Validation] Review plan checks and perform listed device checks after build.")
         journal.update(change=cl, status="applying")
         save()

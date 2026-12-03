@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from fake_perforce import fixture
-from bt_delta.planner import Planner, compact_summary, save_plan, seal, summary
+from bt_delta.planner import Planner, compact_summary, save_plan, summary
 
 
 class CompactReportTests(unittest.TestCase):
@@ -36,7 +36,6 @@ class CompactReportTests(unittest.TestCase):
                                    'source': 'SLSI!B30:C30', 'status': 'blocked',
                                    'message': reason, 'paths': []})
             plan['changes'] = []
-            seal(plan)
             compact = compact_summary(plan)
             self.assertIn('[BLOCKED] Verify HALs', compact)
             self.assertNotIn(reason, compact)

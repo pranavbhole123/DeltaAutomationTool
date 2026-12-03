@@ -15,11 +15,11 @@ from bt_delta.rules.expressions import Values, Unresolved
 from bt_delta.content.operations import (
     remove_content,
     ensure_text_lines,
-    xml_operation,
     apply_actions,
     select_actions,
 )
-from bt_delta.planner import Planner, verify_seal
+from bt_delta.content.xml_ops import xml_operation
+from bt_delta.planner import Planner
 from bt_delta.resolver import Resolver, DiscoveryMiss
 from bt_delta.rules.spec import load_spec, validate_spec, SpecError
 
@@ -129,7 +129,6 @@ class GenericWorkflowTests(RuleFixture):
 
     def test_drop_in_non_bluetooth_pack_plan_apply_and_idempotency(self):
         plan = self.plan()
-        verify_seal(plan)
         self.assertFalse(
             [c for c in plan["checks"] if c["status"] in ("blocked", "review")]
         )
@@ -146,7 +145,7 @@ class GenericWorkflowTests(RuleFixture):
         self.assertEqual(b"other.legacy=keep\n", self.after(plan, "legacy.conf"))
         self.assertFalse(self.p4.calls)
         result = execute(
-            self.p4, plan, plan["digest"], journal_path=self.root / "apply.json"
+            self.p4, plan, plan, journal_path=self.root / "apply.json"
         )
         self.assertEqual("12345", str(result["change"]))
         for change in plan["changes"]:
@@ -418,6 +417,14 @@ class GenericWorkflowTests(RuleFixture):
 
 
 class PrimitiveTests(unittest.TestCase):
+    def test_every_declared_operation_has_a_handler(self):
+        from bt_delta.planner.steps import HANDLERS
+        from bt_delta.rules.schema import rule_schema
+
+        operations = rule_schema()["$defs"]["step"]["oneOf"]
+        names = {op["properties"]["op"]["const"] for op in operations}
+        self.assertEqual(names, set(HANDLERS))
+
     def test_preserve_or_review_include_keeps_path_but_adds_missing_setting(self):
         for policy in ("preserve", "review"):
             with self.subTest(policy=policy):
@@ -519,7 +526,7 @@ class PrimitiveTests(unittest.TestCase):
 class PreservationTests(unittest.TestCase):
     def test_slsi_proposed_file_bytes_match_pre_refactor_baseline(self):
         from fake_perforce import fixture
-        from bt_delta.planner import digest
+        from hashlib import sha256
 
         expected = json.loads((ROOT / "tests/fixtures/slsi-v1-output.json").read_text())
         with tempfile.TemporaryDirectory() as directory:
@@ -527,7 +534,7 @@ class PreservationTests(unittest.TestCase):
             config["check_csc_features"] = True
             plan = Planner(p4, config).build()
             actual = {
-                c["path"]: digest(base64.b64decode(c["after"]))
+                c["path"]: sha256(base64.b64decode(c["after"])).hexdigest()
                 for c in plan["changes"]
             }
             self.assertEqual(expected["normal"], actual)

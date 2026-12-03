@@ -11,7 +11,6 @@ try:
     from bt_delta.gui import App, generate_reports
 except ImportError:
     tk = None
-from bt_delta.planner import canonical, digest, verify_seal
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -81,7 +80,7 @@ class DynamicFormTests(unittest.TestCase):
             p4, config = fixture(Path(directory) / "workspace")
             self.app.set_config(config)
             config = self.app.get_config()
-            self.app.input_hash = digest(canonical(config))
+            self.app.plan_inputs = config
             with patch("bt_delta.gui.BASE", Path(directory)), patch(
                 "bt_delta.gui.P4CLI", return_value=p4
             ):
@@ -155,7 +154,7 @@ class DynamicFormTests(unittest.TestCase):
                 }
             )
             config = self.app.get_config()
-            self.app.input_hash = digest(canonical(config))
+            self.app.plan_inputs = config
             self.app.plan = {"mode": "live"}
             self.app.review_plan = {"changes": [{}]}
             self.app.approved.set(True)
@@ -177,11 +176,21 @@ class DynamicFormTests(unittest.TestCase):
         p4, config = fixture(Path(directory) / "workspace")
         self.app.set_config(config)
         config = self.app.get_config()
-        self.app.input_hash = digest(canonical(config))
+        self.app.plan_inputs = config
         with patch("bt_delta.gui.BASE", Path(directory)), patch("bt_delta.gui.P4CLI", return_value=p4):
             result = generate_reports(config)
         self.app.show_plan(result)
         return p4, result
+
+    def test_changed_plan_requires_fresh_approval(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.review_fixture(directory)
+            self.app.approved.set(True)
+            self.app.review_plan["changes"][0]["after"] = "Y2hhbmdlZA=="
+            with patch.object(self.app, "run") as run:
+                self.app.apply()
+            run.assert_not_called()
+            self.assertEqual("disabled", str(self.app.apply_button["state"]))
 
     def test_uncheck_single_flag_updates_diff_and_clears_approval(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -202,8 +211,7 @@ class DynamicFormTests(unittest.TestCase):
             self.assertNotIn("+BOARD_HAVE_BLUETOOTH_SLSI", diff)
             self.assertIn("+BOARD_HAVE_BLUETOOTH := true", diff)
             self.assertIn(diff, self.app.summary_box.get("1.0", "end"))
-            verify_seal(self.app.plan)
-            self.assertEqual(result["plan"]["digest"], self.app.plan["digest"])
+            self.assertEqual(result["plan"], self.app.plan)
 
     def test_file_and_all_checkboxes_update_children_and_empty_selection_disables_apply(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -247,9 +255,8 @@ class DynamicFormTests(unittest.TestCase):
 
             with patch.object(self.app, "run", side_effect=run_now), patch("bt_delta.gui.P4CLI", return_value=p4), patch("bt_delta.gui.messagebox.showinfo"), patch("bt_delta.gui.messagebox.showwarning"):
                 self.app.apply()
-            folder = result["path"].parent / ("selected-" + reviewed["digest"][:12])
+            folder = result["path"].parent / "selected"
             saved = json.loads((folder / "plan.json").read_text())
-            verify_seal(saved)
             self.assertEqual(reviewed, saved)
             self.assertEqual(original, result["path"].read_bytes())
             self.assertIn("EXCLUDE", (folder / "plan.txt").read_text())
