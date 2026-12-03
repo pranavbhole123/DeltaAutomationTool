@@ -39,7 +39,7 @@ class MakeContentTests(unittest.TestCase):
                 source = heading + "\nPRODUCT_PACKAGES += arbitrary # inline\n\nNEW_FLAG := yes\n# End\nOTHER := no\n"
                 result, _ = self.copy(source)
                 self.assertIn("arbitrary # inline", result)
-                self.assertIn("NEW_FLAG := yes", result)
+                self.assertNotIn("NEW_FLAG := yes", result)
                 self.assertNotIn("OTHER", result)
 
     def test_includes_and_package_patterns_still_work_without_heading(self):

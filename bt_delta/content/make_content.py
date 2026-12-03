@@ -54,10 +54,7 @@ def _entries(text, comment_patterns=()):
         code = logical.strip()
         if not code:
             _, comment = _comment(lines[start].rstrip("\r\n"))
-            if comment:
-                # Only standalone comments delimit sections; inline comments and
-                # blank lines do not cut a continued assignment or end a section.
-                heading = start if _matches(comment, comment_patterns) else None
+            heading = start if comment and _matches(comment, comment_patterns) else None
             continue
         span = (start, end)
         if re.match(r"^(?:ifeq|ifneq|ifdef|ifndef)(?:\s|\()|^if(?:\s|\[|\()", code):

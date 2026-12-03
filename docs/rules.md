@@ -148,7 +148,7 @@ Init selection scans all reference actions matching the optional `event`, includ
 
 `select.comment_patterns` is available on all reference-based Make copy operations: `make.ensure`, `make.values`, `make.packages`, `make.includes` and `make.content`. They share `bt_delta/make_content.py::select_content`; selection does not depend on a filename. This works for `BoardConfigCommon.mk`, `device_common.mk`, `SecProductFeature.common`, and any declared file using compatible Make syntax.
 
-Everything after a matching standalone comment heading is selected until the next standalone comment or EOF. A new matching comment starts another section. Blank lines and inline comments do not end a section. Logical continuations and enclosing Make/shell conditions stay intact, including nested/else branches; unrelated statements inside those conditions are excluded. Names inside the section need not match another selector. Existing names/prefixes/patterns also select statements elsewhere in the reference.
+Everything after a matching standalone comment heading is selected until the first blank line, next standalone comment or EOF. A new matching comment starts another section. Inline comments stay with their statements. Logical continuations and enclosing Make/shell conditions stay intact, including nested/else branches; unrelated statements inside those conditions are excluded. Names inside the section need not match another selector. Existing names/prefixes/patterns also select statements elsewhere in the reference.
 
 For example, a board rule can select every flag, include and call below `#BT` while independently keeping `WLAN_CHIP` from a later section:
 

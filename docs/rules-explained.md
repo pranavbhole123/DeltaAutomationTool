@@ -275,7 +275,7 @@ Only fields supported by the chosen operation are valid. `select` may appear ins
 
 For a package rule, `variable: "PRODUCT_PACKAGES"` identifies the list to edit. `names` or `patterns` select its members. Supported conditional additions retain their guards; unsupported or ambiguous content is reported for review.
 
-SLSI, QCOM-WCN and QCOM-QCA use a shared comment selector for board, package and feature files. A heading such as `#BT`, `#bt`, `#Bluetooth` or `#bluetooth` selects every statement below it until the next standalone comment. Blank lines and comments after a command do not stop it. That includes flags with unfamiliar names, includes, packages such as `msnv12.bin`, and Make calls. Conditions are copied with the statements they enclose.
+SLSI, QCOM-WCN and QCOM-QCA use a shared comment selector for board, package and feature files. A heading such as `#BT`, `#bt`, `#Bluetooth` or `#bluetooth` selects every statement below it until the first blank line or next standalone comment. Inline comments stay with their commands. That includes flags with unfamiliar names, includes, packages such as `msnv12.bin`, and Make calls. Conditions are copied with the statements they enclose.
 
 The JSON setting is `select.comment_patterns`. It works with `make.ensure`, `make.values`, `make.packages`, `make.includes` and `make.content`, regardless of the filename. For example, put it on the board rule to copy all of the `#BT` section in `BoardConfigCommon.mk`, and on the feature rule to do the same in `SecProductFeature.common`. Existing explicit selectors still apply elsewhere: a `WLAN_CHIP` selector finds that setting even after the next comment. Existing matching content anywhere in the current file is reused.
 

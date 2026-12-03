@@ -611,8 +611,14 @@ class App(ttk.Frame):
 
 
 def launch():
-    logging.basicConfig(filename=BASE / "runtime.log", level=logging.INFO,
-                        format="%(asctime)s %(levelname)s %(message)s")
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(message)s",
+        handlers=[
+            logging.StreamHandler(),
+            logging.FileHandler(BASE / "runtime.log", encoding="utf-8"),
+        ],
+    )
     root = tk.Tk()
     root.title("Delta Automation")
     root.geometry("1120x820")

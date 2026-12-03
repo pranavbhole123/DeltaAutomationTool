@@ -25,6 +25,7 @@ from .content.operations import (
     selected_make_keys,
 )
 from .content.json_ops import merge_missing, json_object
+from .excel_report import save_excel_report
 from .config import validate
 
 from .resolver import DiscoveryMiss, Resolver, relative_for
@@ -1081,6 +1082,7 @@ def save_plan(plan, directory):
     (directory / "empty-file-previews.txt").write_text(
         preview_summary(plan), encoding="utf-8"
     )
+    save_excel_report(plan, directory / "summary.xlsx")
     return output
 
 

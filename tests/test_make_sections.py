@@ -42,10 +42,10 @@ class SharedSectionTests(unittest.TestCase):
             for heading in ("#BT", "#bluetooth", "#bt", "#Bluetooth", "  ## bLuEtOoTh config"):
                 with self.subTest(op=op, heading=heading):
                     source = (
-                        heading + "\nNEW_FLAG := yes # inline\n\n"
+                        heading + "\nNEW_FLAG := yes # inline\n"
                         "include arbitrary.mk\n$(call configure,unknown)\n"
                         "ifdef FEATURE\nANOTHER_FLAG := $(VALUE)\nelse\nANOTHER_FLAG := no\nendif\n"
-                        "# other section\nDONT_COPY := yes\n"
+                        "  \nDONT_COPY := yes\n"
                         "FALLBACK := value\nMODULES += fallback\ninclude fallback.mk\n"
                     )
                     actions = select_actions(op, source, dict(selector, comment_patterns=HEADINGS))
